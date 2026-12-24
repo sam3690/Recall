@@ -395,42 +395,44 @@ export default function RecordScreen() {
           <View style={styles.recordingList}>
             {recordings.map((item) => (
               <View key={item.id} style={styles.recordingItem}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={playerStatus.playing && selectedUri === item.uri ? "Pause playback" : "Play recording"}
-                  onPress={() => togglePlayback(item)}
-                  style={styles.playButton}
-                >
-                  <Text style={styles.playIcon}>
-                    {selectedUri === item.uri && playerStatus.playing ? "Ⅱ" : "▶"}
-                  </Text>
-                </Pressable>
-                <View style={styles.recordingInfo}>
-                  <Text style={styles.recordingTitle}>{item.title}</Text>
-                  <Text style={styles.recordingMeta}>
-                    {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
-                  </Text>
+                <View style={styles.recordingRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={playerStatus.playing && selectedUri === item.uri ? "Pause playback" : "Play recording"}
+                    onPress={() => togglePlayback(item)}
+                    style={styles.playButton}
+                  >
+                    <Text style={styles.playIcon}>
+                      {selectedUri === item.uri && playerStatus.playing ? "Ⅱ" : "▶"}
+                    </Text>
+                  </Pressable>
+                  <View style={styles.recordingInfo}>
+                    <Text style={styles.recordingTitle}>{item.title}</Text>
+                    <Text style={styles.recordingMeta}>
+                      {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
+                    </Text>
+                  </View>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Transcribe recording offline"
+                    disabled={!!transcribingId}
+                    onPress={() => void runTranscription(item)}
+                    style={[styles.transcribeButton, !!transcribingId && styles.disabledButton]}
+                  >
+                    <Text style={styles.transcribeText}>
+                      {transcribingId === item.id ? "…" : transcripts[item.id] ? "✓" : "TXT"}
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete recording"
+                    onPress={() => deleteRecording(item)}
+                    hitSlop={10}
+                    style={styles.deleteButton}
+                  >
+                    <Text style={styles.deleteText}>×</Text>
+                  </Pressable>
                 </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete recording"
-                  onPress={() => deleteRecording(item)}
-                  hitSlop={10}
-                  style={styles.deleteButton}
-                >
-                  <Text style={styles.deleteText}>×</Text>
-                </Pressable>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Transcribe recording offline"
-                  disabled={!!transcribingId}
-                  onPress={() => void runTranscription(item)}
-                  style={[styles.transcribeButton, !!transcribingId && styles.disabledButton]}
-                >
-                  <Text style={styles.transcribeText}>
-                    {transcribingId === item.id ? "…" : transcripts[item.id] ? "✓" : "TXT"}
-                  </Text>
-                </Pressable>
                 {transcribingId === item.id && (
                   <Text style={styles.transcriptionProgress}>
                     {transcriptionStage ?? "Preparing"} · {Math.round(transcriptionProgress * 100)}%
@@ -525,8 +527,9 @@ function createStyles(colors: typeof lightColors) {\n  return StyleSheet.create(
   recordingList: { gap: 9 },
   recordingItem: {
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-    borderRadius: 16, padding: 13, flexDirection: "row", alignItems: "center",
+    borderRadius: 16, padding: 13,
   },
+  recordingRow: { flexDirection: "row", alignItems: "center" },
   playButton: {
     width: 38, height: 38, borderRadius: 13, backgroundColor: colors.accentSoft,
     alignItems: "center", justifyContent: "center",
