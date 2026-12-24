@@ -142,7 +142,6 @@ export async function transcribeLocalRecording(
   }
 
   let whisper: Awaited<ReturnType<typeof initWhisper>> | null = null;
-  const transcriptParts: string[] = [];
   const segments: TranscriptSegment[] = [];
   let detectedLanguage = "unknown";
   let processedSamples = 0;
@@ -180,7 +179,11 @@ export async function transcribeLocalRecording(
         (_, index) => audioBuffer.getChannelData(index),
       );
       const monoAudio = toMonoChunk(channels, 0, sampleCount);
-      const { promise } = whisper.transcribeData(monoAudio, {
+      const pcmBuffer = monoAudio.buffer.slice(
+        monoAudio.byteOffset,
+        monoAudio.byteOffset + monoAudio.byteLength,
+      );
+      const { promise } = whisper.transcribeData(pcmBuffer, {
         language: "auto",
         translate: false,
         maxThreads: MAX_THREADS,
@@ -191,9 +194,6 @@ export async function transcribeLocalRecording(
         throw new Error("Transcription was interrupted.");
       }
 
-      if (result.result.trim()) {
-        transcriptParts.push(result.result.trim());
-      }
       if (result.language && detectedLanguage === "unknown") {
         detectedLanguage = result.language;
       }
@@ -227,7 +227,7 @@ export async function transcribeLocalRecording(
     if (whisper) await whisper.release();
   }
 
-  const text = transcriptParts.join(" ").trim();
+  const text = segments.map((segment) => segment.text).filter(Boolean).join(" ").trim();
   if (!text) {
     throw new Error(
       "Whisper couldn't detect speech in this recording. Try a clearer recording.",
