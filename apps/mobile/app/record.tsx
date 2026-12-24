@@ -396,7 +396,6 @@ export default function RecordScreen() {
             {recordings.map((item) => (
               <View key={item.id} style={styles.recordingItem}>
                 <View style={styles.recordingRow}>
-                <View style={styles.recordingRow}>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel={playerStatus.playing && selectedUri === item.uri ? "Pause playback" : "Play recording"}
@@ -413,28 +412,6 @@ export default function RecordScreen() {
                       {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
                     </Text>
                   </View>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Transcribe recording offline"
-                    disabled={!!transcribingId}
-                    onPress={() => void runTranscription(item)}
-                    style={[styles.transcribeButton, !!transcribingId && styles.disabledButton]}
-                  >
-                    <Text style={styles.transcribeText}>
-                      {transcribingId === item.id ? "…" : transcripts[item.id] ? "✓" : "TXT"}
-                    </Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Delete recording"
-                    onPress={() => deleteRecording(item)}
-                    hitSlop={10}
-                    style={styles.deleteButton}
-                  >
-                    <Text style={styles.deleteText}>×</Text>
-                  </Pressable>
-                </View>
-                </View>
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="Transcribe recording offline"
@@ -479,7 +456,8 @@ export default function RecordScreen() {
   );
 }
 
-function createStyles(colors: typeof lightColors) {\n  return StyleSheet.create({
+function createStyles(colors: typeof lightColors) {
+  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   header: {
     paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12,
