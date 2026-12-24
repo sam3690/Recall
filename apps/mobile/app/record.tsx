@@ -22,6 +22,7 @@ import {
 } from "expo-audio";
 import { deleteAsync } from "expo-file-system/legacy";
 import { SafeAreaView } from "react-native-safe-area-context";
+import { transcribeLocalRecording, type LocalTranscript } from "../src/services/local-transcription";
 
 type SavedRecording = {
   id: string;
@@ -75,6 +76,10 @@ export default function RecordScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [selectedUri, setSelectedUri] = useState<string | null>(null);
   const [pendingPlayback, setPendingPlayback] = useState(false);
+  const [transcripts, setTranscripts] = useState<Record<string, LocalTranscript>>({});
+  const [transcribingId, setTranscribingId] = useState<string | null>(null);
+  const [transcriptionProgress, setTranscriptionProgress] = useState(0);
+  const [transcriptionStage, setTranscriptionStage] = useState<string | null>(null);
 
   const isRecording = recorderState.isRecording;
   const hasActiveRecording = isRecording || isPaused;
@@ -192,6 +197,33 @@ export default function RecordScreen() {
       );
     } finally {
       setIsSaving(false);
+    }
+  };
+
+
+  const runTranscription = async (item: SavedRecording) => {
+    if (transcribingId) return;
+    setTranscribingId(item.id);
+    setTranscriptionProgress(0);
+    setTranscriptionStage("Preparing");
+    try {
+      const transcript = await transcribeLocalRecording(item.uri, {
+        onProgress: ({ stage, progress }) => {
+          setTranscriptionStage(
+            stage === "downloading-model" ? "Downloading Whisper model" :
+            stage === "decoding" ? "Preparing audio" : "Transcribing offline",
+          );
+          setTranscriptionProgress(progress);
+        },
+      });
+      setTranscripts((current) => ({ ...current, [item.id]: transcript }));
+      Alert.alert("Transcription complete", "The transcript is available below this recording.");
+    } catch (error) {
+      Alert.alert("Transcription failed", error instanceof Error ? error.message : "Please try again.");
+    } finally {
+      setTranscribingId(null);
+      setTranscriptionStage(null);
+      setTranscriptionProgress(0);
     }
   };
 
@@ -377,6 +409,31 @@ export default function RecordScreen() {
                 >
                   <Text style={styles.deleteText}>×</Text>
                 </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Transcribe recording offline"
+                  disabled={!!transcribingId}
+                  onPress={() => void runTranscription(item)}
+                  style={[styles.transcribeButton, !!transcribingId && styles.disabledButton]}
+                >
+                  <Text style={styles.transcribeText}>
+                    {transcribingId === item.id ? "…" : transcripts[item.id] ? "✓" : "TXT"}
+                  </Text>
+                </Pressable>
+                {transcribingId === item.id && (
+                  <Text style={styles.transcriptionProgress}>
+                    {transcriptionStage ?? "Preparing"} · {Math.round(transcriptionProgress * 100)}%
+                  </Text>
+                )}
+                {transcripts[item.id] && (
+                  <View style={styles.transcriptCard}>
+                    <Text style={styles.transcriptHeading}>Transcript · {transcripts[item.id].language}</Text>
+                    <Text style={styles.transcriptText}>{transcripts[item.id].text}</Text>
+                    <Text style={styles.transcriptMeta}>
+                      {transcripts[item.id].segments.length} timestamped segments · Whisper Tiny
+                    </Text>
+                  </View>
+                )}
               </View>
             ))}
           </View>
@@ -469,6 +526,14 @@ function createStyles(colors: typeof lightColors) {\n  return StyleSheet.create(
   recordingMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
   deleteButton: { width: 28, height: 32, alignItems: "center", justifyContent: "center", marginLeft: 5 },
   deleteText: { color: colors.danger, fontSize: 23, fontWeight: "300" },
+  transcribeButton: { minWidth: 36, height: 32, borderRadius: 10, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center", marginLeft: 5, paddingHorizontal: 7 },
+  transcribeText: { color: colors.accent, fontSize: 10, fontWeight: "800" },
+  disabledButton: { opacity: 0.45 },
+  transcriptionProgress: { color: colors.muted, fontSize: 10, marginTop: 8 },
+  transcriptCard: { marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: colors.accentSoft },
+  transcriptHeading: { color: colors.accent, fontSize: 11, fontWeight: "800", marginBottom: 7 },
+  transcriptText: { color: colors.ink, fontSize: 12, lineHeight: 18 },
+  transcriptMeta: { color: colors.muted, fontSize: 10, marginTop: 8 },
   pressed: { opacity: 0.78 },
   });
 }
