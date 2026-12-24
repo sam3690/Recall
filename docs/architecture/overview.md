@@ -68,7 +68,7 @@ Use `whisper.rn` as the initial React Native binding for whisper.cpp. It require
 - Release the native model context after transcription before loading a local language model.
 - Keep the speech provider behind a narrow service boundary.
 
-The current implementation is an initial transcription slice. Model compatibility, audio decoding, memory use, timestamps, and performance still require physical-device validation.
+The current implementation is an initial transcription slice. It uses the stable `decodeAudioData` API to decode the recording to 16 kHz before chunked Whisper inference. This is compatible with common local M4A/AAC recordings, but the full decoded AudioBuffer remains resident during inference. Model compatibility, memory use, timestamps, and performance still require physical-device validation.
 
 ## 5. Local data and provenance
 
