@@ -142,11 +142,13 @@ export async function transcribeLocalRecording(
   }
 
   let whisper: Awaited<ReturnType<typeof initWhisper>> | null = null;
-
   const transcriptParts: string[] = [];
   const segments: TranscriptSegment[] = [];
   let detectedLanguage = "unknown";
   let processedSamples = 0;
+  const totalSamples = stream.duration > 0
+    ? Math.ceil(stream.duration * SAMPLE_RATE)
+    : 0;
 
   try {
     whisper = await initWhisper({
@@ -164,15 +166,21 @@ export async function transcribeLocalRecording(
       if (!audioBuffer) break;
 
       const sampleCount = audioBuffer.length;
-      if (sampleCount <= 0) continue;
+      if (sampleCount <= 0) break;
 
+      // A final read containing only the already-transcribed overlap adds no
+      // new audio, so skip it (this also handles exact 30-second boundaries).
+      if (processedSamples > 0 && sampleCount <= CHUNK_OVERLAP_SECONDS * SAMPLE_RATE) {
+        break;
+      }
+
+      const startSample = processedSamples;
       const channels = Array.from(
         { length: audioBuffer.numberOfChannels },
         (_, index) => audioBuffer.getChannelData(index),
       );
-      const overlapSamples = CHUNK_OVERLAP_SECONDS * SAMPLE_RATE;
       const monoAudio = toMonoChunk(channels, 0, sampleCount);
-      const { promise } = whisper!.transcribeData(monoAudio, {
+      const { promise } = whisper.transcribeData(monoAudio, {
         language: "auto",
         translate: false,
         maxThreads: MAX_THREADS,
@@ -190,22 +198,27 @@ export async function transcribeLocalRecording(
         detectedLanguage = result.language;
       }
 
+      const chunkOffsetMs = Math.round((startSample / SAMPLE_RATE) * 1000);
       for (const segment of result.segments) {
         segments.push({
           text: segment.text.trim(),
-          startMs: Math.round(segment.t0 * 10) + Math.round((processedSamples / SAMPLE_RATE) * 1000),
-          endMs: Math.round(segment.t1 * 10) + Math.round((processedSamples / SAMPLE_RATE) * 1000),
+          startMs: Math.round(segment.t0 * 10) + chunkOffsetMs,
+          endMs: Math.round(segment.t1 * 10) + chunkOffsetMs,
         });
       }
 
-      processedSamples = Math.min(totalSamples, startSample + sampleCount - (sampleCount < CHUNK_SAMPLES ? 0 : overlapSamples));
-      chunkIndex += 1;
+      const hasMoreThanOneChunk = sampleCount === CHUNK_SAMPLES;
+      processedSamples = startSample + sampleCount -
+        (hasMoreThanOneChunk ? CHUNK_OVERLAP_SECONDS * SAMPLE_RATE : 0);
+
       if (stream.duration > 0) {
         options.onProgress?.({
           stage: "transcribing",
-          progress: Math.min(1, processedSamples / (stream.duration * SAMPLE_RATE)),
+          progress: Math.min(1, processedSamples / totalSamples),
         });
       }
+
+      if (!hasMoreThanOneChunk) break;
     }
   } finally {
     stream.close();
