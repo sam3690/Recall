@@ -198,11 +198,12 @@ export async function transcribeLocalRecording(
         });
       }
 
-      processedSamples += Math.max(0, sampleCount - overlapSamples);
+      processedSamples = Math.min(totalSamples, startSample + sampleCount - (sampleCount < CHUNK_SAMPLES ? 0 : overlapSamples));
+      chunkIndex += 1;
       if (stream.duration > 0) {
         options.onProgress?.({
           stage: "transcribing",
-          progress: Math.min(1, (processedSamples + sampleCount) / (stream.duration * SAMPLE_RATE)),
+          progress: Math.min(1, processedSamples / (stream.duration * SAMPLE_RATE)),
         });
       }
     }
