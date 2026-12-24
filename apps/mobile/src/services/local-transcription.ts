@@ -1,5 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
-import { openAudioDecodeStream } from "react-native-audio-api";
+import { decodeAudioData } from "react-native-audio-api";
 import { initWhisper } from "whisper.rn";
 
 const MODEL_DIRECTORY = `${FileSystem.documentDirectory}models/`;
@@ -12,6 +12,8 @@ const SAMPLE_RATE = 16_000;
 const CHUNK_SECONDS = 30;
 const CHUNK_OVERLAP_SECONDS = 2;
 const CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_SECONDS;
+const CHUNK_STEP_SAMPLES =
+  SAMPLE_RATE * (CHUNK_SECONDS - CHUNK_OVERLAP_SECONDS);
 const MAX_THREADS = 2;
 
 export type TranscriptSegment = {
@@ -116,12 +118,19 @@ function toMonoChunk(
   return mono;
 }
 
+function toArrayBuffer(samples: Float32Array): ArrayBuffer {
+  const buffer = new ArrayBuffer(samples.byteLength);
+  new Float32Array(buffer).set(samples);
+  return buffer;
+}
+
 /**
- * Transcribes a saved recording fully on-device.
+ * Transcribes a saved M4A recording fully on-device.
  *
- * The decoder reads 30-second windows at 16 kHz. Audio is never decoded into
- * one giant in-memory buffer, which is important for long recordings on a
- * 4 GB device.
+ * react-native-audio-api 1.0.3 exposes decodeAudioData rather than the
+ * streaming decoder API introduced in a later release. The source is therefore
+ * decoded once at 16 kHz, then passed to Whisper in sequential 30-second
+ * windows. The decoded AudioBuffer remains resident until transcription ends.
  */
 export async function transcribeLocalRecording(
   recordingUri: string,
@@ -132,22 +141,27 @@ export async function transcribeLocalRecording(
   });
 
   options.onProgress?.({ stage: "decoding", progress: 0 });
-  const stream = await openAudioDecodeStream(recordingUri, {
-    sampleRate: SAMPLE_RATE,
-  });
+  const audioBuffer = await decodeAudioData(recordingUri, SAMPLE_RATE);
 
-  if (stream.numberOfChannels <= 0) {
-    stream.close();
+  if (audioBuffer.numberOfChannels <= 0 || audioBuffer.length <= 0) {
     throw new Error("This recording doesn't contain decodable audio.");
   }
+
+  if (audioBuffer.sampleRate !== SAMPLE_RATE) {
+    throw new Error(
+      `Audio decoder returned ${audioBuffer.sampleRate} Hz; expected ${SAMPLE_RATE} Hz.`,
+    );
+  }
+
+  const channels = Array.from(
+    { length: audioBuffer.numberOfChannels },
+    (_, index) => audioBuffer.getChannelData(index),
+  );
+  const totalSamples = audioBuffer.length;
 
   let whisper: Awaited<ReturnType<typeof initWhisper>> | null = null;
   const segments: TranscriptSegment[] = [];
   let detectedLanguage = "unknown";
-  let processedSamples = 0;
-  const totalSamples = stream.duration > 0
-    ? Math.ceil(stream.duration * SAMPLE_RATE)
-    : 0;
 
   try {
     whisper = await initWhisper({
@@ -156,33 +170,29 @@ export async function transcribeLocalRecording(
       useCoreMLIos: true,
     });
 
-    while (true) {
-      if (processedSamples > 0) {
-        await stream.seek(processedSamples / SAMPLE_RATE);
-      }
-
-      const audioBuffer = await stream.read(CHUNK_SAMPLES);
-      if (!audioBuffer) break;
-
-      const sampleCount = audioBuffer.length;
-      if (sampleCount <= 0) break;
-
-      // A final read containing only the already-transcribed overlap adds no
-      // new audio, so skip it (this also handles exact 30-second boundaries).
-      if (processedSamples > 0 && sampleCount <= CHUNK_OVERLAP_SECONDS * SAMPLE_RATE) {
-        break;
-      }
-
-      const startSample = processedSamples;
-      const channels = Array.from(
-        { length: audioBuffer.numberOfChannels },
-        (_, index) => audioBuffer.getChannelData(index),
+    for (
+      let chunkStartSample = 0;
+      chunkStartSample < totalSamples;
+      chunkStartSample += CHUNK_STEP_SAMPLES
+    ) {
+      const chunkLength = Math.min(
+        CHUNK_SAMPLES,
+        totalSamples - chunkStartSample,
       );
-      const monoAudio = toMonoChunk(channels, 0, sampleCount);
-      const pcmBuffer = monoAudio.buffer.slice(
-        monoAudio.byteOffset,
-        monoAudio.byteOffset + monoAudio.byteLength,
+      if (chunkLength <= 0) break;
+
+      const monoAudio = toMonoChunk(
+        channels,
+        chunkStartSample,
+        chunkLength,
       );
+      const pcmBuffer = toArrayBuffer(monoAudio);
+
+      options.onProgress?.({
+        stage: "transcribing",
+        progress: chunkStartSample / totalSamples,
+      });
+
       const { promise } = whisper.transcribeData(pcmBuffer, {
         language: "auto",
         translate: false,
@@ -198,33 +208,31 @@ export async function transcribeLocalRecording(
         detectedLanguage = result.language;
       }
 
-      const chunkOffsetMs = Math.round((startSample / SAMPLE_RATE) * 1000);
+      const chunkOffsetMs = Math.round(
+        (chunkStartSample / SAMPLE_RATE) * 1000,
+      );
       const overlapMs = CHUNK_OVERLAP_SECONDS * 1000;
+
       for (const segment of result.segments) {
-        if (startSample > 0 && segment.t1 * 10 <= overlapMs) continue;
+        // Whisper timestamps are in 10 ms units.
+        if (
+          chunkStartSample > 0 &&
+          segment.t1 * 10 <= overlapMs
+        ) {
+          continue;
+        }
+
         segments.push({
           text: segment.text.trim(),
           startMs: Math.round(segment.t0 * 10) + chunkOffsetMs,
           endMs: Math.round(segment.t1 * 10) + chunkOffsetMs,
         });
       }
-
-      const hasMoreThanOneChunk = sampleCount === CHUNK_SAMPLES;
-      processedSamples = startSample + sampleCount -
-        (hasMoreThanOneChunk ? CHUNK_OVERLAP_SECONDS * SAMPLE_RATE : 0);
-
-      if (stream.duration > 0) {
-        options.onProgress?.({
-          stage: "transcribing",
-          progress: Math.min(1, processedSamples / totalSamples),
-        });
-      }
-
-      if (!hasMoreThanOneChunk) break;
     }
   } finally {
-    stream.close();
-    if (whisper) await whisper.release();
+    if (whisper) {
+      await whisper.release();
+    }
   }
 
   const text = segments.map((segment) => segment.text).filter(Boolean).join(" ").trim();
