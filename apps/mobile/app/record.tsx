@@ -21,7 +21,7 @@ export default function RecordScreen() {
   const [paused,setPaused] = useState(false);
   const [saving,setSaving] = useState(false);
   const [selectedUri,setSelectedUri] = useState<string|null>(null);
-  const player = useAudioPlayer(selectedUri);
+  const player = useAudioPlayer(null);
   const playback = useAudioPlayerStatus(player);
   const active = status.isRecording || paused;
 
@@ -64,9 +64,11 @@ export default function RecordScreen() {
   const play = (item:Recording) => {
     if(selectedUri===item.uri && playback.playing){player.pause();return;}
     if(selectedUri===item.uri && playback.isLoaded){player.play();return;}
-    player.pause();setSelectedUri(item.uri);
+    player.pause();
+    player.replace(item.uri);
+    setSelectedUri(item.uri);
+    player.play();
   };
-  useEffect(()=>{if(selectedUri && playback.isLoaded && !playback.playing)player.play();},[selectedUri,playback.isLoaded]);
   const remove = (item:Recording) => Alert.alert("Delete recording?","This permanently deletes its audio file from this device.",[
     {text:"Cancel",style:"cancel"},
     {text:"Delete",style:"destructive",onPress:async()=>{
