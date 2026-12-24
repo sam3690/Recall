@@ -69,6 +69,7 @@ export default function RecordScreen() {
   const [isPaused, setIsPaused] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedUri, setSelectedUri] = useState<string | null>(null);
+  const [pendingPlayback, setPendingPlayback] = useState(false);
 
   const isRecording = recorderState.isRecording;
   const hasActiveRecording = isRecording || isPaused;
@@ -160,8 +161,9 @@ export default function RecordScreen() {
     setIsSaving(true);
 
     try {
-      const durationMillis = recorderState.durationMillis;
+      const durationMillis = recorder.getStatus().durationMillis;
       await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true, interruptionMode: "doNotMix" });
       const uri = recorder.uri;
 
       if (!uri) throw new Error("The recording file wasn't created.");
@@ -202,13 +204,15 @@ export default function RecordScreen() {
     player.pause();
     player.replace(item.uri);
     setSelectedUri(item.uri);
+    setPendingPlayback(true);
   };
 
   useEffect(() => {
-    if (selectedUri && playerStatus.isLoaded && !playerStatus.playing) {
+    if (pendingPlayback && playerStatus.isLoaded) {
       player.play();
+      setPendingPlayback(false);
     }
-  }, [selectedUri, playerStatus.isLoaded, playerStatus.playing, player]);
+  }, [pendingPlayback, playerStatus.isLoaded, player]);
 
   const deleteRecording = (item: SavedRecording) => {
     Alert.alert(
@@ -224,6 +228,7 @@ export default function RecordScreen() {
               if (selectedUri === item.uri) {
                 player.pause();
                 setSelectedUri(null);
+                setPendingPlayback(false);
                 player.replace(null);
               }
               await deleteAsync(item.uri, { idempotent: true });
