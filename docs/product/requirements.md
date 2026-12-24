@@ -39,7 +39,7 @@ The user explicitly starts and stops a recording. Core processing and storage ha
 - Start with multilingual Whisper Tiny, not an English-only variant.
 - Preserve original language and script; translation is off by default.
 - Support Urdu, English, and Urdu-English code-switching as a quality target.
-- Process long recordings in bounded chunks.
+- Transcribe long recordings in bounded overlapping chunks. Decoding should also be memory-bounded; the initial stable decoder currently materializes a full decoded AudioBuffer, so this remains a device-validation and optimization item.
 - Save transcript text, detected language, and segment timestamps.
 - Allow retry after failure without losing the original audio.
 - Release speech-model memory after transcription.
