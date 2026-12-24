@@ -1,0 +1,220 @@
+import * as FileSystem from "expo-file-system/legacy";
+import { decodeAudioData } from "react-native-audio-api";
+import { initWhisper } from "whisper.rn";
+
+const MODEL_DIRECTORY = `${FileSystem.documentDirectory}models/`;
+const MODEL_NAME = "ggml-tiny.bin";
+const MODEL_URI = `${MODEL_DIRECTORY}${MODEL_NAME}`;
+const MODEL_DOWNLOAD_URI =
+  "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin";
+
+const SAMPLE_RATE = 16_000;
+const CHUNK_SECONDS = 30;
+const CHUNK_SAMPLES = SAMPLE_RATE * CHUNK_SECONDS;
+const MAX_THREADS = 2;
+
+export type TranscriptSegment = {
+  text: string;
+  startMs: number;
+  endMs: number;
+};
+
+export type LocalTranscript = {
+  text: string;
+  language: string;
+  segments: TranscriptSegment[];
+  createdAt: string;
+  model: "whisper-tiny";
+};
+
+type TranscriptionProgress = {
+  stage: "downloading-model" | "decoding" | "transcribing";
+  progress: number;
+};
+
+type TranscriptionOptions = {
+  onProgress?: (progress: TranscriptionProgress) => void;
+};
+
+function fileUriToPath(uri: string) {
+  return uri.startsWith("file://") ? uri.slice(7) : uri;
+}
+
+export async function getLocalWhisperModelUri(
+  onProgress?: (progress: number) => void,
+): Promise<string> {
+  if (!FileSystem.documentDirectory) {
+    throw new Error("The app's document directory is unavailable.");
+  }
+
+  const modelInfo = await FileSystem.getInfoAsync(MODEL_URI);
+  if (modelInfo.exists && !modelInfo.isDirectory && (modelInfo.size ?? 0) > 0) {
+    onProgress?.(1);
+    return MODEL_URI;
+  }
+
+  await FileSystem.makeDirectoryAsync(MODEL_DIRECTORY, {
+    intermediates: true,
+  });
+
+  const temporaryUri = `${MODEL_URI}.download`;
+  await FileSystem.deleteAsync(temporaryUri, { idempotent: true });
+
+  const download = FileSystem.createDownloadResumable(
+    MODEL_DOWNLOAD_URI,
+    temporaryUri,
+    {},
+    ({ totalBytesWritten, totalBytesExpectedToWrite }) => {
+      if (totalBytesExpectedToWrite > 0) {
+        onProgress?.(totalBytesWritten / totalBytesExpectedToWrite);
+      }
+    },
+  );
+
+  try {
+    const result = await download.downloadAsync();
+    if (!result || result.status !== 200) {
+      throw new Error(
+        `Whisper model download failed (HTTP ${result?.status ?? "unknown"}).`,
+      );
+    }
+
+    const downloaded = await FileSystem.getInfoAsync(temporaryUri);
+    if (!downloaded.exists || downloaded.isDirectory || !downloaded.size) {
+      throw new Error("The Whisper model download was incomplete.");
+    }
+
+    await FileSystem.moveAsync({ from: temporaryUri, to: MODEL_URI });
+    onProgress?.(1);
+    return MODEL_URI;
+  } catch (error) {
+    await FileSystem.deleteAsync(temporaryUri, { idempotent: true });
+    throw error;
+  }
+}
+
+function toMonoChunk(
+  channels: Float32Array[],
+  start: number,
+  length: number,
+): Float32Array {
+  if (channels.length === 1) {
+    return channels[0].slice(start, start + length);
+  }
+
+  const mono = new Float32Array(length);
+  const channelCount = channels.length;
+
+  for (let channelIndex = 0; channelIndex < channelCount; channelIndex += 1) {
+    const channel = channels[channelIndex];
+    for (let sampleIndex = 0; sampleIndex < length; sampleIndex += 1) {
+      mono[sampleIndex] += channel[start + sampleIndex] / channelCount;
+    }
+  }
+
+  return mono;
+}
+
+/**
+ * Transcribes a saved recording fully on-device.
+ *
+ * Audio is decoded to 16 kHz first, then passed to Whisper in 30-second
+ * chunks. The decoder currently materializes the decoded recording in memory,
+ * so very long recordings need real-device memory testing.
+ */
+export async function transcribeLocalRecording(
+  recordingUri: string,
+  options: TranscriptionOptions = {},
+): Promise<LocalTranscript> {
+  const modelUri = await getLocalWhisperModelUri((progress) => {
+    options.onProgress?.({ stage: "downloading-model", progress });
+  });
+
+  options.onProgress?.({ stage: "decoding", progress: 0 });
+  const audioBuffer = await decodeAudioData(recordingUri, SAMPLE_RATE);
+  const totalSamples = audioBuffer.length;
+
+  if (totalSamples <= 0 || audioBuffer.numberOfChannels <= 0) {
+    throw new Error("This recording doesn't contain decodable audio.");
+  }
+
+  const channels = Array.from(
+    { length: audioBuffer.numberOfChannels },
+    (_, index) => audioBuffer.getChannelData(index),
+  );
+
+  options.onProgress?.({ stage: "decoding", progress: 1 });
+
+  const whisper = await initWhisper({
+    filePath: fileUriToPath(modelUri),
+    useGpu: true,
+    useCoreMLIos: true,
+  });
+
+  const transcriptParts: string[] = [];
+  const segments: TranscriptSegment[] = [];
+  let detectedLanguage = "unknown";
+
+  try {
+    const totalChunks = Math.ceil(totalSamples / CHUNK_SAMPLES);
+
+    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
+      const startSample = chunkIndex * CHUNK_SAMPLES;
+      const sampleCount = Math.min(
+        CHUNK_SAMPLES,
+        totalSamples - startSample,
+      );
+      const monoAudio = toMonoChunk(channels, startSample, sampleCount);
+      const offsetMs = Math.round((startSample / SAMPLE_RATE) * 1000);
+
+      const { promise } = whisper.transcribeData(monoAudio, {
+        language: "auto",
+        translate: false,
+        maxThreads: MAX_THREADS,
+        offset: offsetMs,
+      });
+
+      const result = await promise;
+      if (result.isAborted) {
+        throw new Error("Transcription was interrupted.");
+      }
+
+      if (result.result.trim()) {
+        transcriptParts.push(result.result.trim());
+      }
+      if (result.language && detectedLanguage === "unknown") {
+        detectedLanguage = result.language;
+      }
+
+      for (const segment of result.segments) {
+        segments.push({
+          text: segment.text.trim(),
+          startMs: Math.round(segment.t0 * 10),
+          endMs: Math.round(segment.t1 * 10),
+        });
+      }
+
+      options.onProgress?.({
+        stage: "transcribing",
+        progress: (chunkIndex + 1) / totalChunks,
+      });
+    }
+  } finally {
+    await whisper.release();
+  }
+
+  const text = transcriptParts.join(" ").trim();
+  if (!text) {
+    throw new Error(
+      "Whisper couldn't detect speech in this recording. Try a clearer recording.",
+    );
+  }
+
+  return {
+    text,
+    language: detectedLanguage,
+    segments,
+    createdAt: new Date().toISOString(),
+    model: "whisper-tiny",
+  };
+}
