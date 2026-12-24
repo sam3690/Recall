@@ -199,7 +199,9 @@ export async function transcribeLocalRecording(
       }
 
       const chunkOffsetMs = Math.round((startSample / SAMPLE_RATE) * 1000);
+      const overlapMs = CHUNK_OVERLAP_SECONDS * 1000;
       for (const segment of result.segments) {
+        if (startSample > 0 && segment.t1 * 10 <= overlapMs) continue;
         segments.push({
           text: segment.text.trim(),
           startMs: Math.round(segment.t0 * 10) + chunkOffsetMs,
