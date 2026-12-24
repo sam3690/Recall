@@ -1,5 +1,5 @@
 import * as FileSystem from "expo-file-system/legacy";
-import { decodeAudioData } from "react-native-audio-api";
+import { openAudioDecodeStream } from "react-native-audio-api";
 import { initWhisper } from "whisper.rn";
 
 const MODEL_DIRECTORY = `${FileSystem.documentDirectory}models/`;
@@ -118,9 +118,9 @@ function toMonoChunk(
 /**
  * Transcribes a saved recording fully on-device.
  *
- * Audio is decoded to 16 kHz first, then passed to Whisper in 30-second
- * chunks. The decoder currently materializes the decoded recording in memory,
- * so very long recordings need real-device memory testing.
+ * The decoder reads 30-second windows at 16 kHz. Audio is never decoded into
+ * one giant in-memory buffer, which is important for long recordings on a
+ * 4 GB device.
  */
 export async function transcribeLocalRecording(
   recordingUri: string,
@@ -131,19 +131,14 @@ export async function transcribeLocalRecording(
   });
 
   options.onProgress?.({ stage: "decoding", progress: 0 });
-  const audioBuffer = await decodeAudioData(recordingUri, SAMPLE_RATE);
-  const totalSamples = audioBuffer.length;
+  const stream = await openAudioDecodeStream(recordingUri, {
+    sampleRate: SAMPLE_RATE,
+  });
 
-  if (totalSamples <= 0 || audioBuffer.numberOfChannels <= 0) {
+  if (stream.numberOfChannels <= 0) {
+    stream.close();
     throw new Error("This recording doesn't contain decodable audio.");
   }
-
-  const channels = Array.from(
-    { length: audioBuffer.numberOfChannels },
-    (_, index) => audioBuffer.getChannelData(index),
-  );
-
-  options.onProgress?.({ stage: "decoding", progress: 1 });
 
   const whisper = await initWhisper({
     filePath: fileUriToPath(modelUri),
@@ -154,18 +149,22 @@ export async function transcribeLocalRecording(
   const transcriptParts: string[] = [];
   const segments: TranscriptSegment[] = [];
   let detectedLanguage = "unknown";
+  let processedSamples = 0;
 
   try {
-    const totalChunks = Math.ceil(totalSamples / CHUNK_SAMPLES);
+    while (true) {
+      const audioBuffer = await stream.read(CHUNK_SAMPLES);
+      if (!audioBuffer) break;
 
-    for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex += 1) {
-      const startSample = chunkIndex * CHUNK_SAMPLES;
-      const sampleCount = Math.min(
-        CHUNK_SAMPLES,
-        totalSamples - startSample,
+      const sampleCount = audioBuffer.length;
+      if (sampleCount <= 0) continue;
+
+      const channels = Array.from(
+        { length: audioBuffer.numberOfChannels },
+        (_, index) => audioBuffer.getChannelData(index),
       );
-      const monoAudio = toMonoChunk(channels, startSample, sampleCount);
-      const offsetMs = Math.round((startSample / SAMPLE_RATE) * 1000);
+      const monoAudio = toMonoChunk(channels, 0, sampleCount);
+      const offsetMs = Math.round((processedSamples / SAMPLE_RATE) * 1000);
 
       const { promise } = whisper.transcribeData(monoAudio, {
         language: "auto",
@@ -194,12 +193,16 @@ export async function transcribeLocalRecording(
         });
       }
 
-      options.onProgress?.({
-        stage: "transcribing",
-        progress: (chunkIndex + 1) / totalChunks,
-      });
+      processedSamples += sampleCount;
+      if (stream.duration > 0) {
+        options.onProgress?.({
+          stage: "transcribing",
+          progress: Math.min(1, processedSamples / (stream.duration * SAMPLE_RATE)),
+        });
+      }
     }
   } finally {
+    stream.close();
     await whisper.release();
   }
 
@@ -209,6 +212,8 @@ export async function transcribeLocalRecording(
       "Whisper couldn't detect speech in this recording. Try a clearer recording.",
     );
   }
+
+  options.onProgress?.({ stage: "transcribing", progress: 1 });
 
   return {
     text,
