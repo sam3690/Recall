@@ -140,11 +140,7 @@ export async function transcribeLocalRecording(
     throw new Error("This recording doesn't contain decodable audio.");
   }
 
-  const whisper = await initWhisper({
-    filePath: fileUriToPath(modelUri),
-    useGpu: true,
-    useCoreMLIos: true,
-  });
+  let whisper: Awaited<ReturnType<typeof initWhisper>> | null = null;
 
   const transcriptParts: string[] = [];
   const segments: TranscriptSegment[] = [];
@@ -152,6 +148,12 @@ export async function transcribeLocalRecording(
   let processedSamples = 0;
 
   try {
+    whisper = await initWhisper({
+      filePath: fileUriToPath(modelUri),
+      useGpu: true,
+      useCoreMLIos: true,
+    });
+
     while (true) {
       const audioBuffer = await stream.read(CHUNK_SAMPLES);
       if (!audioBuffer) break;
@@ -203,7 +205,7 @@ export async function transcribeLocalRecording(
     }
   } finally {
     stream.close();
-    await whisper.release();
+    if (whisper) await whisper.release();
   }
 
   const text = transcriptParts.join(" ").trim();
