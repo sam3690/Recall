@@ -33,6 +33,7 @@ type SavedRecording = {
 };
 
 const STORAGE_KEY = "@recall/local-recordings";
+const TRANSCRIPTS_STORAGE_KEY = "@recall/local-transcripts";
 const lightColors = {
   background: "#F7F8F5", surface: "#FFFFFF", ink: "#17211D",
   muted: "#66736B", accent: "#245B48", accentSoft: "#E7F0EA",
@@ -86,8 +87,12 @@ export default function RecordScreen() {
 
   const loadRecordings = useCallback(async () => {
     try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY);
+      const [stored, savedTranscripts] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_KEY),
+        AsyncStorage.getItem(TRANSCRIPTS_STORAGE_KEY),
+      ]);
       setRecordings(stored ? JSON.parse(stored) as SavedRecording[] : []);
+      setTranscripts(savedTranscripts ? JSON.parse(savedTranscripts) as Record<string, LocalTranscript> : {});
     } catch {
       Alert.alert("Couldn't load recordings", "Your saved recording list could not be read.");
     } finally {
@@ -216,7 +221,9 @@ export default function RecordScreen() {
           setTranscriptionProgress(progress);
         },
       });
-      setTranscripts((current) => ({ ...current, [item.id]: transcript }));
+      const nextTranscripts = { ...transcripts, [item.id]: transcript };
+      await AsyncStorage.setItem(TRANSCRIPTS_STORAGE_KEY, JSON.stringify(nextTranscripts));
+      setTranscripts(nextTranscripts);
       Alert.alert("Transcription complete", "The transcript is available below this recording.");
     } catch (error) {
       Alert.alert("Transcription failed", error instanceof Error ? error.message : "Please try again.");
@@ -270,6 +277,10 @@ export default function RecordScreen() {
               }
               await deleteAsync(item.uri, { idempotent: true });
               await persistRecordings(recordings.filter((recording) => recording.id !== item.id));
+              const nextTranscripts = { ...transcripts };
+              delete nextTranscripts[item.id];
+              await AsyncStorage.setItem(TRANSCRIPTS_STORAGE_KEY, JSON.stringify(nextTranscripts));
+              setTranscripts(nextTranscripts);
             } catch {
               Alert.alert("Couldn't delete recording", "Please try again.");
             }
