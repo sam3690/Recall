@@ -1,36 +1,463 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { Link } from "expo-router";
-import { StyleSheet, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import {
+  AudioModule,
+  RecordingPresets,
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+  useAudioRecorder,
+  useAudioRecorderState,
+} from "expo-audio";
+import { deleteAsync } from "expo-file-system/legacy";
 import { SafeAreaView } from "react-native-safe-area-context";
 
+type SavedRecording = {
+  id: string;
+  uri: string;
+  createdAt: string;
+  durationMillis: number;
+  title: string;
+};
+
+const STORAGE_KEY = "@recall/local-recordings";
+const colors = {
+  background: "#F7F8F5",
+  surface: "#FFFFFF",
+  ink: "#17211D",
+  muted: "#78827C",
+  accent: "#245B48",
+  accentSoft: "#E7F0EA",
+  border: "#E7EBE6",
+  danger: "#B84B45",
+};
+
+function formatDuration(milliseconds: number) {
+  const totalSeconds = Math.floor(milliseconds / 1000);
+  const totalMinutes = Math.floor(totalSeconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const seconds = totalSeconds % 60;
+  return hours > 0
+    ? `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+}
+
 export default function RecordScreen() {
+  const recorder = useAudioRecorder({
+    ...RecordingPresets.HIGH_QUALITY,
+    directory: "document",
+  });
+  const recorderState = useAudioRecorderState(recorder, 250);
+  const player = useAudioPlayer(null);
+  const playerStatus = useAudioPlayerStatus(player);
+
+  const [recordings, setRecordings] = useState<SavedRecording[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [permissionGranted, setPermissionGranted] = useState<boolean | null>(null);
+  const [permissionCanAskAgain, setPermissionCanAskAgain] = useState(true);
+  const [isPaused, setIsPaused] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [selectedUri, setSelectedUri] = useState<string | null>(null);
+
+  const isRecording = recorderState.isRecording;
+  const hasActiveRecording = isRecording || isPaused;
+
+  const loadRecordings = useCallback(async () => {
+    try {
+      const stored = await AsyncStorage.getItem(STORAGE_KEY);
+      setRecordings(stored ? JSON.parse(stored) as SavedRecording[] : []);
+    } catch {
+      Alert.alert("Couldn't load recordings", "Your saved recording list could not be read.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadRecordings();
+    AudioModule.getRecordingPermissionsAsync()
+      .then((permission) => {
+        setPermissionGranted(permission.granted);
+        setPermissionCanAskAgain(permission.canAskAgain);
+      })
+      .catch(() => setPermissionGranted(false));
+
+    void setAudioModeAsync({
+      allowsRecording: true,
+      playsInSilentMode: true,
+      interruptionMode: "doNotMix",
+    }).catch(() => undefined);
+  }, [loadRecordings]);
+
+  const persistRecordings = async (next: SavedRecording[]) => {
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    setRecordings(next);
+  };
+
+  const requestPermission = async () => {
+    try {
+      const permission = await AudioModule.requestRecordingPermissionsAsync();
+      setPermissionGranted(permission.granted);
+      setPermissionCanAskAgain(permission.canAskAgain);
+      return permission.granted;
+    } catch {
+      Alert.alert("Microphone unavailable", "Recall couldn't request microphone access.");
+      return false;
+    }
+  };
+
+  const startRecording = async () => {
+    if (permissionGranted !== true && !(await requestPermission())) {
+      Alert.alert(
+        "Microphone access needed",
+        permissionCanAskAgain
+          ? "Allow microphone access to record a conversation."
+          : "Microphone access is disabled. Enable it in your device settings to record.",
+      );
+      return;
+    }
+
+    try {
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+        interruptionMode: "doNotMix",
+      });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setIsPaused(false);
+    } catch (error) {
+      Alert.alert(
+        "Couldn't start recording",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    }
+  };
+
+  const pauseRecording = () => {
+    recorder.pause();
+    setIsPaused(true);
+  };
+
+  const resumeRecording = () => {
+    recorder.record();
+    setIsPaused(false);
+  };
+
+  const stopRecording = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+
+    try {
+      const durationMillis = recorderState.durationMillis;
+      await recorder.stop();
+      const uri = recorder.uri;
+
+      if (!uri) throw new Error("The recording file wasn't created.");
+
+      const createdAt = new Date().toISOString();
+      const item: SavedRecording = {
+        id: String(Date.now()),
+        uri,
+        createdAt,
+        durationMillis,
+        title: `Recording ${new Date(createdAt).toLocaleDateString()}`,
+      };
+
+      await persistRecordings([item, ...recordings]);
+      setIsPaused(false);
+      Alert.alert("Recording saved", "Your audio is saved on this device.");
+    } catch (error) {
+      Alert.alert(
+        "Couldn't save recording",
+        error instanceof Error ? error.message : "Please try again.",
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const togglePlayback = (item: SavedRecording) => {
+    if (selectedUri === item.uri && playerStatus.playing) {
+      player.pause();
+      return;
+    }
+
+    if (selectedUri === item.uri && playerStatus.isLoaded) {
+      player.play();
+      return;
+    }
+
+    player.pause();
+    player.replace(item.uri);
+    setSelectedUri(item.uri);
+  };
+
+  useEffect(() => {
+    if (selectedUri && playerStatus.isLoaded && !playerStatus.playing) {
+      player.play();
+    }
+  }, [selectedUri, playerStatus.isLoaded, playerStatus.playing, player]);
+
+  const deleteRecording = (item: SavedRecording) => {
+    Alert.alert(
+      "Delete recording?",
+      "This permanently deletes the audio file from this device.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              if (selectedUri === item.uri) {
+                player.pause();
+                setSelectedUri(null);
+                player.replace(null);
+              }
+              await deleteAsync(item.uri, { idempotent: true });
+              await persistRecordings(recordings.filter((recording) => recording.id !== item.id));
+            } catch {
+              Alert.alert("Couldn't delete recording", "Please try again.");
+            }
+          },
+        },
+      ],
+    );
+  };
+
   return (
     <SafeAreaView style={styles.screen}>
-      <Link href="/" style={styles.back}>‹  Home</Link>
-      <View style={styles.content}>
-        <View style={styles.icon}>
-          <Text style={styles.iconText}>●</Text>
-        </View>
-        <Text style={styles.title}>Recording comes next.</Text>
-        <Text style={styles.body}>
-          This screen is a placeholder. The next milestone adds microphone
-          permission, foreground recording controls, local audio storage, and
-          session history.
-        </Text>
-        <Text style={styles.caption}>
-          Recall only records when you choose to start.
-        </Text>
+      <View style={styles.header}>
+        <Link href="/" style={styles.back}>‹  Home</Link>
+        <Text style={styles.headerLabel}>CAPTURE</Text>
       </View>
+
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+        <View style={styles.intro}>
+          <Text style={styles.eyebrow}>YOUR PERSONAL MEMORY</Text>
+          <Text style={styles.title}>Capture the moment.</Text>
+          <Text style={styles.subtitle}>
+            Start when you're ready. Your recording stays on this device.
+          </Text>
+        </View>
+
+        <View style={styles.recorderCard}>
+          <View style={styles.statusRow}>
+            <View style={[
+              styles.statusDot,
+              isRecording && styles.statusDotLive,
+              isPaused && styles.statusDotPaused,
+            ]} />
+            <Text style={styles.statusText}>
+              {isSaving ? "SAVING RECORDING" : isRecording ? "RECORDING" : isPaused ? "PAUSED" : "READY WHEN YOU ARE"}
+            </Text>
+          </View>
+
+          <Text style={styles.timer}>{formatDuration(recorderState.durationMillis)}</Text>
+          <Text style={styles.timerCaption}>
+            {hasActiveRecording ? "Recording duration" : "Your next memory starts here"}
+          </Text>
+
+          {isSaving ? (
+            <ActivityIndicator color={colors.accent} size="large" style={styles.loader} />
+          ) : !hasActiveRecording ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Start recording"
+              onPress={startRecording}
+              style={({ pressed }) => [styles.primaryButton, pressed && styles.pressed]}
+            >
+              <View style={styles.recordButtonDot} />
+              <Text style={styles.primaryButtonText}>Start recording</Text>
+            </Pressable>
+          ) : (
+            <View style={styles.controls}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={isPaused ? resumeRecording : pauseRecording}
+                style={({ pressed }) => [styles.secondaryButton, pressed && styles.pressed]}
+              >
+                <Text style={styles.secondaryButtonText}>{isPaused ? "Resume" : "Pause"}</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={stopRecording}
+                style={({ pressed }) => [styles.stopButton, pressed && styles.pressed]}
+              >
+                <View style={styles.stopSquare} />
+                <Text style={styles.stopButtonText}>Stop & save</Text>
+              </Pressable>
+            </View>
+          )}
+
+          <Text style={styles.privacyNote}>●  Recording only happens when you start it.</Text>
+        </View>
+
+        {permissionGranted === false && (
+          <View style={styles.permissionNotice}>
+            <Text style={styles.permissionTitle}>Microphone permission is off</Text>
+            <Text style={styles.permissionBody}>
+              Enable microphone access to capture audio on this device.
+            </Text>
+            <Pressable onPress={requestPermission}>
+              <Text style={styles.permissionAction}>
+                {permissionCanAskAgain ? "Allow microphone access" : "Try microphone permission again"}
+              </Text>
+            </Pressable>
+          </View>
+        )}
+
+        <View style={styles.sectionHeader}>
+          <View>
+            <Text style={styles.sectionTitle}>Saved on this device</Text>
+            <Text style={styles.sectionSubtitle}>Private local recordings</Text>
+          </View>
+          <View style={styles.countPill}>
+            <Text style={styles.countText}>{recordings.length}</Text>
+          </View>
+        </View>
+
+        {isLoading ? (
+          <ActivityIndicator color={colors.accent} style={styles.listLoader} />
+        ) : recordings.length === 0 ? (
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyTitle}>Nothing recorded yet</Text>
+            <Text style={styles.emptyBody}>
+              Your saved audio will appear here after you stop a recording.
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.recordingList}>
+            {recordings.map((item) => (
+              <View key={item.id} style={styles.recordingItem}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={playerStatus.playing && selectedUri === item.uri ? "Pause playback" : "Play recording"}
+                  onPress={() => togglePlayback(item)}
+                  style={styles.playButton}
+                >
+                  <Text style={styles.playIcon}>
+                    {selectedUri === item.uri && playerStatus.playing ? "Ⅱ" : "▶"}
+                  </Text>
+                </Pressable>
+                <View style={styles.recordingInfo}>
+                  <Text style={styles.recordingTitle}>{item.title}</Text>
+                  <Text style={styles.recordingMeta}>
+                    {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
+                  </Text>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete recording"
+                  onPress={() => deleteRecording(item)}
+                  hitSlop={10}
+                  style={styles.deleteButton}
+                >
+                  <Text style={styles.deleteText}>×</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+      </ScrollView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: "#F7F8F5", padding: 24 },
-  back: { color: "#245B48", fontSize: 15, fontWeight: "600" },
-  content: { flex: 1, justifyContent: "center", alignItems: "center", paddingHorizontal: 18 },
-  icon: { width: 76, height: 76, borderRadius: 26, backgroundColor: "#E7F0EA", alignItems: "center", justifyContent: "center" },
-  iconText: { color: "#245B48", fontSize: 26 },
-  title: { color: "#17211D", fontWeight: "700", fontSize: 23, marginTop: 25, textAlign: "center" },
-  body: { color: "#78827C", fontSize: 14, lineHeight: 22, textAlign: "center", marginTop: 12 },
-  caption: { color: "#245B48", fontSize: 12, fontWeight: "600", marginTop: 25 },
+  screen: { flex: 1, backgroundColor: colors.background },
+  header: {
+    paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12,
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+  },
+  back: { color: colors.accent, fontSize: 15, fontWeight: "600" },
+  headerLabel: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.5 },
+  content: { paddingHorizontal: 24, paddingBottom: 36 },
+  intro: { marginTop: 24, marginBottom: 24 },
+  eyebrow: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.7 },
+  title: { color: colors.ink, fontSize: 29, fontWeight: "700", letterSpacing: -1, marginTop: 9 },
+  subtitle: { color: colors.muted, fontSize: 13, lineHeight: 20, marginTop: 8, maxWidth: 300 },
+  recorderCard: {
+    backgroundColor: colors.surface, borderRadius: 24, borderWidth: 1,
+    borderColor: colors.border, paddingHorizontal: 22, paddingTop: 22,
+    paddingBottom: 20, alignItems: "center",
+  },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  statusDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: "#AAB3AD" },
+  statusDotLive: { backgroundColor: "#D84D48" },
+  statusDotPaused: { backgroundColor: "#D49B3D" },
+  statusText: { color: colors.muted, fontSize: 10, fontWeight: "700", letterSpacing: 1.3 },
+  timer: { color: colors.ink, fontSize: 54, fontWeight: "300", letterSpacing: -2, fontVariant: ["tabular-nums"], marginTop: 25 },
+  timerCaption: { color: colors.muted, fontSize: 12, marginTop: 2 },
+  primaryButton: {
+    marginTop: 29, height: 54, width: "100%", borderRadius: 16,
+    backgroundColor: colors.accent, flexDirection: "row", alignItems: "center",
+    justifyContent: "center", gap: 11,
+  },
+  recordButtonDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: "#FFFFFF" },
+  primaryButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  controls: { flexDirection: "row", gap: 10, width: "100%", marginTop: 29 },
+  secondaryButton: {
+    flex: 1, height: 52, borderRadius: 15, borderWidth: 1, borderColor: colors.border,
+    alignItems: "center", justifyContent: "center",
+  },
+  secondaryButtonText: { color: colors.ink, fontSize: 14, fontWeight: "700" },
+  stopButton: {
+    flex: 1.35, height: 52, borderRadius: 15, backgroundColor: colors.accent,
+    flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 9,
+  },
+  stopSquare: { width: 10, height: 10, borderRadius: 2, backgroundColor: "#FFFFFF" },
+  stopButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  privacyNote: { color: colors.muted, fontSize: 10, marginTop: 19 },
+  loader: { marginTop: 34, marginBottom: 18 },
+  permissionNotice: { marginTop: 14, backgroundColor: "#FFF6E8", borderRadius: 15, padding: 15 },
+  permissionTitle: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  permissionBody: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 4 },
+  permissionAction: { color: colors.accent, fontSize: 12, fontWeight: "700", marginTop: 10 },
+  sectionHeader: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    marginTop: 30, marginBottom: 13,
+  },
+  sectionTitle: { color: colors.ink, fontSize: 17, fontWeight: "700" },
+  sectionSubtitle: { color: colors.muted, fontSize: 11, marginTop: 4 },
+  countPill: {
+    minWidth: 28, height: 28, borderRadius: 14, backgroundColor: colors.accentSoft,
+    alignItems: "center", justifyContent: "center", paddingHorizontal: 8,
+  },
+  countText: { color: colors.accent, fontSize: 12, fontWeight: "700" },
+  listLoader: { marginTop: 28 },
+  emptyState: {
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 18, padding: 22, alignItems: "center",
+  },
+  emptyTitle: { color: colors.ink, fontSize: 13, fontWeight: "700" },
+  emptyBody: { color: colors.muted, fontSize: 11, lineHeight: 17, textAlign: "center", marginTop: 5, maxWidth: 230 },
+  recordingList: { gap: 9 },
+  recordingItem: {
+    backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
+    borderRadius: 16, padding: 13, flexDirection: "row", alignItems: "center",
+  },
+  playButton: {
+    width: 38, height: 38, borderRadius: 13, backgroundColor: colors.accentSoft,
+    alignItems: "center", justifyContent: "center",
+  },
+  playIcon: { color: colors.accent, fontSize: 13 },
+  recordingInfo: { flex: 1, marginLeft: 12 },
+  recordingTitle: { color: colors.ink, fontSize: 12, fontWeight: "700" },
+  recordingMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
+  deleteButton: { width: 28, height: 32, alignItems: "center", justifyContent: "center", marginLeft: 5 },
+  deleteText: { color: colors.danger, fontSize: 23, fontWeight: "300" },
+  pressed: { opacity: 0.78 },
 });
