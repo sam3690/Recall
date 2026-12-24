@@ -1,6 +1,6 @@
 import * as FileSystem from "expo-file-system/legacy";
 import { decodeAudioData } from "react-native-audio-api";
-import { initWhisper } from "whisper.rn";
+import { initWhisper } from "whisper.rn/index";
 
 const MODEL_DIRECTORY = `${FileSystem.documentDirectory}models/`;
 const MODEL_NAME = "ggml-tiny.bin";
