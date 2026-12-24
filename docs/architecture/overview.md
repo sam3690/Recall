@@ -51,7 +51,7 @@ User starts recording
 
 - Recording is explicit and user initiated. No covert or always-on capture.
 - Preserve the original audio until the user deletes it.
-- Process long recordings in bounded chunks rather than loading the entire decoded recording into memory.
+- Whisper inference runs in bounded overlapping chunks. With the currently pinned stable audio decoder, decoding first creates a full 16 kHz AudioBuffer, so the decoded audio remains in memory during transcription. Measure peak memory on iPhone 13 and replace this with streaming decode when a compatible stable API is available.
 - Keep timestamps and source identifiers for transcript segments and extracted memories.
 - Process the speech model and language model sequentially to reduce memory pressure.
 - If a stage fails, retain the source and any completed outputs so the user can retry.
