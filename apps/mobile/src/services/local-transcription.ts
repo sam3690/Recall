@@ -156,6 +156,10 @@ export async function transcribeLocalRecording(
     });
 
     while (true) {
+      if (processedSamples > 0) {
+        await stream.seek(processedSamples / SAMPLE_RATE);
+      }
+
       const audioBuffer = await stream.read(
         CHUNK_SAMPLES + (processedSamples > 0 ? CHUNK_OVERLAP_SECONDS * SAMPLE_RATE : 0),
       );
