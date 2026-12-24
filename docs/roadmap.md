@@ -1,60 +1,58 @@
 # Roadmap
 
-This is a sequence of validated increments, not a commitment to implement every planned subsystem at once.
+Ship one working offline vertical slice at a time. The first runtime target is iPhone 13, with Android support retained.
 
-## Milestone 0: Foundation
+## Milestone 0: Foundation and capture
 
 - [x] Create repository and product/architecture documentation.
-- [x] Create minimal Expo Router mobile app.
-- [ ] Run the app on iOS and Android with Expo Go.
-- [ ] Agree on the first screen and recording interaction.
+- [x] Create Expo Router mobile app.
+- [x] Foreground recording, pause/resume/stop, playback, local recording list.
+- [ ] Verify recording quality and lifecycle on physical iPhone and Android devices.
 
-## Milestone 1: Capture vertical slice
+## Milestone 1: Offline transcription
 
-- [ ] Microphone permission and clear permission-denied states.
-- [ ] Foreground start/pause/resume/stop recording.
-- [ ] Elapsed-time and recording-state UI.
-- [ ] Persist audio file and session metadata locally.
-- [ ] Session history and playback.
-- [ ] Handle app interruption and failed saves.
+- [x] Add whisper.rn native dependency.
+- [x] Add on-demand multilingual Whisper Tiny model download.
+- [x] Add local audio decoding/resampling and bounded chunk processing.
+- [x] Add a transcription action to saved recordings.
+- [x] Preserve detected language and segment timestamps in the transcription result.
+- [x] Persist transcripts locally alongside recordings.
+- [ ] Build custom iOS and Android development clients.
+- [ ] Confirm native dependency integration with Expo SDK 58 / React Native 0.88.
+- [ ] Verify audio decoding on iOS and Android recording formats.
+- [ ] Test Urdu, English, and Urdu-English code-switching on iPhone 13.
+- [ ] Test Airplane Mode after model download.
+- [ ] Measure cold start, transcription speed, peak memory, battery, and thermal behavior.
+- [ ] Decide whether Tiny quality is acceptable or Base is required.
 
-## Milestone 2: Backend ingestion and transcription
+## Milestone 2: Local summaries and memory extraction
 
-- [ ] NestJS API skeleton and health endpoint.
-- [ ] Authentication and per-user authorization.
-- [ ] Private object storage and signed upload flow.
-- [ ] Source/session persistence.
-- [ ] Queue and processing-run state.
-- [ ] Speech provider adapter and transcript persistence.
+- [ ] Benchmark small quantized local language models on iPhone 13.
+- [ ] Choose model based on quality, RAM, speed, and license.
+- [ ] Process speech and language models sequentially.
+- [ ] Extract summary, key points, and potentially useful memories.
+- [ ] Preserve seemingly minor details with importance ranking.
+- [ ] Store explicit/inferred classification, confidence, provenance, and lifecycle state.
+- [ ] Add user review and correction.
 
-## Milestone 3: Structured understanding
+## Milestone 3: Local memory store and retrieval
 
-- [ ] Versioned extraction schema and prompts.
-- [ ] Summary, topics, key points, decisions, instructions, and possible tasks.
-- [ ] Provenance to transcript segments and timestamps.
-- [ ] Review/edit extracted content.
-- [ ] Retry failed stages without repeating completed stages.
+- [ ] Introduce SQLite schema for recordings, transcripts, segments, and memories.
+- [ ] Add SQLite FTS keyword search.
+- [ ] Search across source conversations and derived memories.
+- [ ] Show source and timestamp for retrieved information.
+- [ ] Evaluate local embeddings only if keyword search is insufficient.
 
-## Milestone 4: Search and recall
+## Milestone 4: Product hardening
 
-- [ ] Full-text search.
-- [ ] Embedding provider and semantic retrieval.
-- [ ] Hybrid retrieval and filters.
-- [ ] Assistant responses grounded in retrieved sources.
-- [ ] Source links and evidence coverage checks.
-- [ ] Explicit insufficient-evidence behavior.
-
-## Milestone 5: Tasks and reminders
-
-- [ ] User review and confirmation flow.
-- [ ] Task lifecycle and source references.
-- [ ] Reminder scheduling and notifications.
-- [ ] No implicit activation of model-extracted actions.
+- [ ] Handle interrupted processing and recoverable retries.
+- [ ] Add export, backup, and deletion across source and derived data.
+- [ ] Test low-storage and low-memory conditions.
+- [ ] Validate iOS and Android offline behavior.
 
 ## Later exploration
 
-- Import manual notes and documents.
-- Optional speaker diarization.
-- Web and desktop clients.
-- Local transcription or other hybrid processing.
-- Export, backup, and advanced retention controls.
+- Optional opt-in sync between devices.
+- Optional cloud inference as a separate mode.
+- Web/desktop clients.
+- Commercial distribution after license and privacy review.
