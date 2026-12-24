@@ -32,7 +32,7 @@ Keep audio files in app-private storage. Use SQLite for structured records and F
 
 **Status:** Accepted.
 
-Decode audio in bounded chunks and transcribe sequentially. Release the Whisper context before loading a local language model. This reduces peak memory on devices with 4 GB RAM.
+Transcribe sequentially in bounded overlapping chunks and release the Whisper context before loading a local language model. The currently pinned stable audio decoder decodes the full recording into an AudioBuffer first, so this does not yet bound decoded-audio memory. Measure peak memory on target devices and adopt a compatible stable streaming decoder when available.
 
 ## ADR-006: Optional cloud capabilities only
 
