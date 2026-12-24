@@ -2,179 +2,116 @@
 
 ## 1. Architectural approach
 
-Start with a mobile-first client and a modular backend. Keep a path open for web/desktop clients and optional local processing, but do not build those before the mobile capture-to-recall workflow works.
+Recall is an **offline-first, on-device personal memory assistant**. The first release must capture, transcribe, summarize, extract memories, store, and retrieve without a cloud service or network connection after model installation.
 
-The first implementation should be a **modular monolith with asynchronous workers**, not a distributed microservice system. Modules can be separated later if scale or team boundaries justify it.
+The mobile application is the product runtime. Do not introduce a remote API, database server, job queue, or object-storage service for the initial personal-use version. Keep the design modular enough to add optional sync or cloud inference later, but neither is a core dependency.
 
 ## 2. High-level system
 
 ```text
-Expo Mobile App
-  | HTTPS
-  v
-NestJS API
-  |                 \
-  v                  v
-PostgreSQL        S3-compatible object storage
-  |                  ^
-  v                  |
-Redis + BullMQ --> Processing workers
-                       |
-                       +--> Speech provider
-                       +--> Language model provider
-                       +--> Embedding provider
+Expo + React Native application
+  |
+  +-- Foreground audio capture (expo-audio)
+  +-- Local audio files (app document directory)
+  +-- Native speech inference (whisper.rn / whisper.cpp)
+  +-- Local language model inference (planned)
+  +-- Local persistence (SQLite + file system, planned)
+  +-- Keyword retrieval (SQLite FTS, planned)
+  +-- Optional semantic retrieval (later, on-device)
 ```
 
 ### Mobile client
 
 - Expo + React Native + TypeScript.
 - Expo Router for navigation.
-- Start with foreground recording and session management.
-- Use Expo-compatible APIs initially; evaluate a development build if background recording or other native capabilities become necessary.
-- Keep API access and local persistence behind small service/repository interfaces.
+- Expo Go for UI-only work and supported capture testing.
+- Custom development builds for native inference modules.
+- Keep inference behind small service interfaces so model implementations can be replaced without rewriting screens.
+- Do not load speech and language models simultaneously on memory-constrained devices.
 
-Expo Go is the initial test environment, not a promise that every future native capability will run inside Expo Go. Background behavior and native integrations must be validated against current Expo and OS constraints.
+### Device targets
 
-### API
+The initial runtime target is iPhone 13 (A15 Bionic, 4 GB RAM), with Android support retained. Development-laptop performance is not a substitute for measuring on the phone.
 
-Planned NestJS modules:
-- identity and users
-- sources and recordings
-- uploads and storage
-- transcription
-- processing orchestration
-- summaries and extracted memories
-- entities and relationships
-- retrieval and assistant
-- tasks and notifications
+Use conservative model sizes and benchmark cold start, inference speed, peak memory, battery use, and transcription quality on actual devices. The initial speech candidate is multilingual Whisper Tiny. It is a starting point, not a claim that Tiny is accurate enough for every Urdu-English conversation.
 
-Keep business/domain logic independent from HTTP controllers and vendor SDKs.
-
-### Persistence
-
-PostgreSQL is the system of record. Use relational tables for important queryable concepts and JSONB only for flexible provider metadata or schema extensions.
-
-pgvector is the initial candidate for semantic retrieval. Keep embeddings versioned by model/provider so they can be rebuilt.
-
-Store original audio in private S3-compatible object storage. Database rows should contain object keys and metadata, not large audio blobs.
-
-Redis + BullMQ can coordinate processing jobs. API and worker processes may share application modules but should run independently.
-
-## 3. Ingestion and processing pipeline
+## 3. Capture and processing
 
 ```text
-Source created
-  -> upload complete
-  -> queued
-  -> transcribing
-  -> analyzing
-  -> indexing
-  -> completed
-
-Any stage may fail and be retried independently.
+User starts recording
+  -> local audio file
+  -> user stops recording
+  -> local audio decoder / resampler
+  -> chunked speech transcription
+  -> release speech model
+  -> local language model (planned)
+  -> summary and memory extraction (planned)
+  -> local persistence and search (planned)
 ```
 
-Persist each processing run and stage state. A retry should not redo a successful transcription merely because a later extraction step failed.
+- Recording is explicit and user initiated. No covert or always-on capture.
+- Preserve the original audio until the user deletes it.
+- Process long recordings in bounded chunks rather than loading the entire decoded recording into memory.
+- Keep timestamps and source identifiers for transcript segments and extracted memories.
+- Process the speech model and language model sequentially to reduce memory pressure.
+- If a stage fails, retain the source and any completed outputs so the user can retry.
 
-Normalize inputs into a common representation:
-- source identifier and source type
-- text content
-- segments with optional timestamps/speaker labels
-- metadata and original storage reference
+## 4. Native speech inference
 
-Audio is the first adapter. Future adapters may support manual notes, PDFs, DOCX, images, and imported messages.
+Use `whisper.rn` as the initial React Native binding for whisper.cpp. It requires native iOS and Android code and therefore a development/production build, not Expo Go.
 
-## 4. AI provider boundaries
+- Download the multilingual model on demand into app-private storage.
+- Model download requires internet once; inference must work in Airplane Mode afterwards.
+- Start with Whisper Tiny multilingual. Do not use English-only model variants.
+- Preserve the source language. Translation is disabled.
+- Test Urdu, English, and Urdu-English code-switching with real recordings.
+- Release the native model context after transcription before loading a local language model.
+- Keep the speech provider behind a narrow service boundary.
 
-Use separate interfaces because speech, language generation, and embeddings have different capabilities and lifecycle constraints.
+The current implementation is an initial transcription slice. Model compatibility, audio decoding, memory use, timestamps, and performance still require physical-device validation.
 
-```ts
-interface SpeechProvider {
-  transcribe(input: AudioInput, options?: TranscriptionOptions): Promise<Transcript>;
-}
+## 5. Local data and provenance
 
-interface LanguageModelProvider {
-  generateStructured<T>(
-    input: StructuredGenerationInput,
-    schema: JsonSchema,
-  ): Promise<T>;
-}
+Initial persistence uses the app file system and lightweight local metadata. SQLite is the planned system of record as structured memory features are introduced. Avoid adding a server database.
 
-interface EmbeddingProvider {
-  embed(texts: string[]): Promise<number[][]>;
-}
-```
+Each transcript segment and extracted memory should retain:
+- source recording identifier
+- start/end timestamp when available
+- explicit vs inferred classification
+- confidence or uncertainty when meaningful
+- model and extraction schema version
+- current/superseded/disputed state when applicable
 
-Validate every structured model response against a schema. Store provider/model identifiers and prompt/schema versions with each processing run. Provider adapters should handle retries, timeouts, rate limits, and normalized errors.
+Do not silently overwrite conflicting history. Keep original source evidence available and let the user correct extracted records.
 
-## 5. Provenance and trust
+## 6. Local model strategy
 
-Every extracted memory should record:
-- source identifier
-- supporting segment identifier(s), when available
-- whether it is explicit or inferred
-- model/prompt version
-- confidence or uncertainty metadata where meaningful
-- whether the user reviewed or confirmed it
+Speech recognition and language generation have different runtime constraints and should have independent adapters.
 
-Assistant answers should be assembled from retrieved evidence and link back to sources. The model must be allowed to say that the available sources do not answer the question.
+- Speech: whisper.cpp through `whisper.rn`.
+- Language model: choose only after on-device benchmarking of small quantized models.
+- Embeddings: defer until keyword search is working and a local model is justified.
 
-When two sources conflict, retain both and represent the newer item as superseding the older one only when the relationship is supported or confirmed. Do not silently overwrite history.
+For long transcripts, use bounded transcript chunks and combine structured results in a second pass. Validate structured output before saving. The model may return uncertainty or no result; it must not invent facts.
 
-## 6. Cloud and local processing
+## 7. Privacy and offline behavior
 
-Initial direction: cloud-first transcription and AI analysis, with the architecture kept ready for hybrid processing.
+- Core capture, transcription, analysis, storage, and retrieval must not require network access.
+- Download model files explicitly and show download progress.
+- Do not upload audio or transcripts by default.
+- Keep recordings and derived data in app-private storage.
+- Provide clear deletion/export controls as the product matures.
+- Optional future sync must be opt-in and documented separately from core offline behavior.
 
-The mobile app handles capture and temporary local storage. Cloud services handle transcription, summarization, structured extraction, embeddings, and retrieval initially.
+## 8. Deferred architecture
 
-Hybrid-ready does not automatically mean private. Security still requires explicit upload controls, access control, encrypted transport/storage, clear retention, deletion, and careful provider selection. Local transcription can be evaluated later without changing the domain contracts.
+The following are deliberately not part of the first personal-use release:
+- NestJS API
+- PostgreSQL / pgvector
+- Redis / BullMQ
+- S3-compatible object storage
+- authentication and multi-user authorization
+- cloud transcription or LLM APIs
+- multi-agent orchestration
 
-## 7. Initial data model candidates
-
-- users
-- sources
-- audio_files
-- transcripts
-- transcript_segments
-- speakers
-- summaries
-- topics
-- entities
-- memories
-- memory_sources
-- memory_relations
-- action_items
-- reminders
-- embeddings
-- processing_runs
-- processing_jobs
-- user_memory_preferences
-
-Do not implement every table before the first vertical slice. Start with sources, audio metadata, transcript, transcript segments, and processing runs; add structured memory tables as their behavior becomes concrete.
-
-## 8. Initial API surface (planned)
-
-- POST /sources
-- POST /sources/:id/upload
-- GET /sources
-- GET /sources/:id
-- GET /sources/:id/transcript
-- GET /sources/:id/summary
-- POST /sources/:id/reprocess
-- GET /memories
-- POST /assistant/chat
-- GET /tasks
-- PATCH /tasks/:id
-- POST /reminders
-
-These are design candidates, not implemented endpoints. Define request/response schemas and authentication before exposing them.
-
-## 9. Security and privacy baseline
-
-- Require authentication before storing personal sources in a shared cloud environment.
-- Use private object storage and short-lived signed upload/download URLs.
-- Enforce per-user authorization on every source, memory, task, and audio object.
-- Encrypt traffic in transit and use provider/storage encryption at rest.
-- Avoid logging transcript or audio content by default.
-- Support deletion across source files, derived transcripts, embeddings, and extracted records.
-- Document third-party processing and retention behavior before enabling cloud transcription.
+Reconsider these only when a concrete sync, multi-device, collaboration, or hosted-product requirement exists.
