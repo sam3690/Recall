@@ -7,6 +7,7 @@ import {
   StyleSheet,
   Text,
   View,
+  useColorScheme,
 } from "react-native";
 import { Link } from "expo-router";
 import AsyncStorage from "@react-native-async-storage/async-storage";
@@ -31,15 +32,17 @@ type SavedRecording = {
 };
 
 const STORAGE_KEY = "@recall/local-recordings";
-const colors = {
-  background: "#F7F8F5",
-  surface: "#FFFFFF",
-  ink: "#17211D",
-  muted: "#78827C",
-  accent: "#245B48",
-  accentSoft: "#E7F0EA",
-  border: "#E7EBE6",
-  danger: "#B84B45",
+const lightColors = {
+  background: "#F7F8F5", surface: "#FFFFFF", ink: "#17211D",
+  muted: "#66736B", accent: "#245B48", accentSoft: "#E7F0EA",
+  border: "#DCE4DD", danger: "#B42318", buttonText: "#FFFFFF",
+  notice: "#FFF4DF", noticeBorder: "#E8C98C",
+};
+const darkColors = {
+  background: "#101714", surface: "#1A2420", ink: "#F2F6F3",
+  muted: "#B0BDB5", accent: "#75D5A8", accentSoft: "#203B30",
+  border: "#34463C", danger: "#FF8A80", buttonText: "#102219",
+  notice: "#382D1B", noticeBorder: "#71572C",
 };
 
 function formatDuration(milliseconds: number) {
@@ -54,6 +57,8 @@ function formatDuration(milliseconds: number) {
 }
 
 export default function RecordScreen() {
+  const colors = useColorScheme() === "dark" ? darkColors : lightColors;
+  const styles = createStyles(colors);
   const recorder = useAudioRecorder({
     ...RecordingPresets.HIGH_QUALITY,
     directory: "document",
@@ -381,7 +386,7 @@ export default function RecordScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+function createStyles(colors: typeof lightColors) {\n  return StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.background },
   header: {
     paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12,
@@ -411,8 +416,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.accent, flexDirection: "row", alignItems: "center",
     justifyContent: "center", gap: 11,
   },
-  recordButtonDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: "#FFFFFF" },
-  primaryButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
+  recordButtonDot: { width: 12, height: 12, borderRadius: 6, backgroundColor: colors.buttonText },
+  primaryButtonText: { color: colors.buttonText, fontSize: 14, fontWeight: "700" },
   controls: { flexDirection: "row", gap: 10, width: "100%", marginTop: 29 },
   secondaryButton: {
     flex: 1, height: 52, borderRadius: 15, borderWidth: 1, borderColor: colors.border,
@@ -427,7 +432,7 @@ const styles = StyleSheet.create({
   stopButtonText: { color: "#FFFFFF", fontSize: 14, fontWeight: "700" },
   privacyNote: { color: colors.muted, fontSize: 10, marginTop: 19 },
   loader: { marginTop: 34, marginBottom: 18 },
-  permissionNotice: { marginTop: 14, backgroundColor: "#FFF6E8", borderRadius: 15, padding: 15 },
+  permissionNotice: { marginTop: 14, backgroundColor: colors.notice, borderWidth: 1, borderColor: colors.noticeBorder, borderRadius: 15, padding: 15 },
   permissionTitle: { color: colors.ink, fontSize: 13, fontWeight: "700" },
   permissionBody: { color: colors.muted, fontSize: 12, lineHeight: 18, marginTop: 4 },
   permissionAction: { color: colors.accent, fontSize: 12, fontWeight: "700", marginTop: 10 },
@@ -465,4 +470,5 @@ const styles = StyleSheet.create({
   deleteButton: { width: 28, height: 32, alignItems: "center", justifyContent: "center", marginLeft: 5 },
   deleteText: { color: colors.danger, fontSize: 23, fontWeight: "300" },
   pressed: { opacity: 0.78 },
-});
+  });
+}
