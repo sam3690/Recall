@@ -13,7 +13,8 @@ Ship one working offline vertical slice at a time. The first runtime target is i
 
 - [x] Add whisper.rn native dependency.
 - [x] Add on-demand multilingual Whisper Tiny model download.
-- [x] Add local audio decoding/resampling and bounded chunk processing.
+- [x] Add local audio decoding/resampling and overlapping Whisper chunks.
+- [ ] Replace full-file decode with streaming decode when a compatible stable API is available; measure peak memory on iPhone 13.
 - [x] Add a transcription action to saved recordings.
 - [x] Preserve detected language and segment timestamps in the transcription result.
 - [x] Persist transcripts locally alongside recordings.
