@@ -166,13 +166,10 @@ export async function transcribeLocalRecording(
         (_, index) => audioBuffer.getChannelData(index),
       );
       const monoAudio = toMonoChunk(channels, 0, sampleCount);
-      const offsetMs = Math.round((processedSamples / SAMPLE_RATE) * 1000);
-
-      const { promise } = whisper.transcribeData(monoAudio, {
+      const { promise } = whisper!.transcribeData(monoAudio, {
         language: "auto",
         translate: false,
         maxThreads: MAX_THREADS,
-        offset: offsetMs,
       });
 
       const result = await promise;
@@ -190,8 +187,8 @@ export async function transcribeLocalRecording(
       for (const segment of result.segments) {
         segments.push({
           text: segment.text.trim(),
-          startMs: Math.round(segment.t0 * 10),
-          endMs: Math.round(segment.t1 * 10),
+          startMs: Math.round(segment.t0 * 10) + Math.round((processedSamples / SAMPLE_RATE) * 1000),
+          endMs: Math.round(segment.t1 * 10) + Math.round((processedSamples / SAMPLE_RATE) * 1000),
         });
       }
 
