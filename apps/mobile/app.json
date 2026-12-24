@@ -9,7 +9,14 @@
     "newArchEnabled": true,
     "plugins": [
       "expo-router",
-      "expo-system-ui"
+      "expo-system-ui",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow Recall to access your microphone so you can record conversations.",
+          "enableBackgroundRecording": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
