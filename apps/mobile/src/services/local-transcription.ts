@@ -160,9 +160,7 @@ export async function transcribeLocalRecording(
         await stream.seek(processedSamples / SAMPLE_RATE);
       }
 
-      const audioBuffer = await stream.read(
-        CHUNK_SAMPLES + (processedSamples > 0 ? CHUNK_OVERLAP_SECONDS * SAMPLE_RATE : 0),
-      );
+      const audioBuffer = await stream.read(CHUNK_SAMPLES);
       if (!audioBuffer) break;
 
       const sampleCount = audioBuffer.length;
@@ -172,9 +170,7 @@ export async function transcribeLocalRecording(
         { length: audioBuffer.numberOfChannels },
         (_, index) => audioBuffer.getChannelData(index),
       );
-      const overlapSamples = processedSamples > 0
-        ? CHUNK_OVERLAP_SECONDS * SAMPLE_RATE
-        : 0;
+      const overlapSamples = CHUNK_OVERLAP_SECONDS * SAMPLE_RATE;
       const monoAudio = toMonoChunk(channels, 0, sampleCount);
       const { promise } = whisper!.transcribeData(monoAudio, {
         language: "auto",
@@ -206,7 +202,7 @@ export async function transcribeLocalRecording(
       if (stream.duration > 0) {
         options.onProgress?.({
           stage: "transcribing",
-          progress: Math.min(1, processedSamples / (stream.duration * SAMPLE_RATE)),
+          progress: Math.min(1, (processedSamples + sampleCount) / (stream.duration * SAMPLE_RATE)),
         });
       }
     }
