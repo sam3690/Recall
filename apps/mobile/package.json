@@ -28,9 +28,13 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-audio-api": "1.0.3",
+    "react-native-blob-util": "^1.2.0",
+    "react-native-executorch": "^0.10.7",
+    "react-native-reanimated": "^4.7.1",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
     "react-native-web": "^0.21.4",
+    "react-native-worklets": "^0.13.3",
     "whisper.rn": "0.7.4"
   },
   "devDependencies": {
@@ -38,6 +42,12 @@
     "typescript": "~6.0.3"
   },
   "allowScripts": {
-    "whisper.rn@0.7.4": true
+    "whisper.rn@0.7.4": true,
+    "react-native-executorch@0.10.7": true
+  },
+  "react-native-executorch": {
+    "features": [
+      "llm"
+    ]
   }
 }

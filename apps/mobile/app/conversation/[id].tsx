@@ -1,6 +1,13 @@
 
 import { useEffect, useState } from "react";
 import {
+  analyzeConversation,
+  type ConversationAnalysis,
+} from "../../src/services/conversation-analysis";
+
+import type { LocalTranscript } from "../../src/services/local-transcription";
+
+import {
   ActivityIndicator,
   Alert,
   Pressable,
@@ -26,20 +33,21 @@ type SavedRecording = {
   title: string;
 };
 
-type LocalTranscript = {
-  text: string;
-  language: string;
-  segments: {
-    text: string;
-    startMs: number;
-    endMs: number;
-  }[];
-  createdAt: string;
-  model: string;
-};
+// type LocalTranscript = {
+//   text: string;
+//   language: string;
+//   segments: {
+//     text: string;
+//     startMs: number;
+//     endMs: number;
+//   }[];
+//   createdAt: string;
+//   model: string;
+// };
 
 const RECORDINGS_KEY = "@recall/local-recordings";
 const TRANSCRIPTS_KEY = "@recall/local-transcripts";
+const ANALYSES_KEY = "@recall/conversation-analyses";
 
 const light = {
   background: "#F7F8F5",
@@ -76,6 +84,10 @@ export default function ConversationDetailScreen() {
   const colors = useColorScheme() === "dark" ? dark : light;
   const styles = createStyles(colors);
 
+    const [analysis, setAnalysis] = useState<ConversationAnalysis | null>(null);
+    const [isAnalyzing, setIsAnalyzing] = useState(false);
+    const [analysisProgress, setAnalysisProgress] = useState("");
+
   const player = useAudioPlayer(null);
   const playerStatus = useAudioPlayerStatus(player);
 
@@ -89,10 +101,11 @@ export default function ConversationDetailScreen() {
 
     async function loadConversation() {
       try {
-        const [recordingsJson, transcriptsJson] = await Promise.all([
-          AsyncStorage.getItem(RECORDINGS_KEY),
-          AsyncStorage.getItem(TRANSCRIPTS_KEY),
-        ]);
+        const [recordingsJson, transcriptsJson, analysesJson] = await Promise.all([
+                AsyncStorage.getItem(RECORDINGS_KEY),
+                AsyncStorage.getItem(TRANSCRIPTS_KEY),
+                AsyncStorage.getItem(ANALYSES_KEY),
+            ]);
 
         const recordings: SavedRecording[] = recordingsJson
           ? JSON.parse(recordingsJson)
@@ -102,12 +115,17 @@ export default function ConversationDetailScreen() {
           ? JSON.parse(transcriptsJson)
           : {};
 
+        const analyses: Record<string, ConversationAnalysis> = analysesJson
+            ? JSON.parse(analysesJson)
+            : {};
+
         const found = recordings.find((item) => item.id === id);
 
         if (!active) return;
 
         setRecording(found ?? null);
         setTranscript(transcripts[id] ?? null);
+        setAnalysis(analyses[id] ?? null);
       } catch {
         if (active) {
           Alert.alert(
@@ -150,6 +168,78 @@ export default function ConversationDetailScreen() {
     player.replace(recording.uri);
     setPendingPlayback(true);
   };
+
+  const runAnalysis = async () => {
+    if (!transcript || !id || isAnalyzing) return;
+
+    setIsAnalyzing(true);
+    setAnalysisProgress("Preparing on-device AI...");
+
+    try {
+        const result = await analyzeConversation(
+        id,
+        transcript,
+        ({ stage, progress }) => {
+            const percentage = Math.round(progress * 100);
+
+            if (stage === "downloading") {
+            setAnalysisProgress(`Downloading AI model: ${percentage}%`);
+            } else if (stage === "loading") {
+            setAnalysisProgress("Loading AI model...");
+            } else {
+            setAnalysisProgress("Analyzing conversation...");
+            }
+        },
+        );
+
+        const savedJson = await AsyncStorage.getItem(ANALYSES_KEY);
+        const saved: Record<string, ConversationAnalysis> = savedJson
+        ? JSON.parse(savedJson)
+        : {};
+
+        saved[id] = result;
+
+        await AsyncStorage.setItem(ANALYSES_KEY, JSON.stringify(saved));
+
+        setAnalysis(result);
+        setAnalysisProgress("");
+    } catch (error) {
+        Alert.alert(
+        "Analysis failed",
+        error instanceof Error
+            ? error.message
+            : "Something went wrong during on-device analysis.",
+        );
+    } finally {
+        setIsAnalyzing(false);
+    }
+    };
+
+    const updateCandidateStatus = async (
+    candidateId: string,
+    status: "approved" | "rejected",
+    ) => {
+    if (!analysis || !id) return;
+
+    const updated: ConversationAnalysis = {
+        ...analysis,
+        candidates: analysis.candidates.map((candidate) =>
+        candidate.id === candidateId
+            ? { ...candidate, status }
+            : candidate,
+        ),
+    };
+
+    const savedJson = await AsyncStorage.getItem(ANALYSES_KEY);
+    const saved: Record<string, ConversationAnalysis> = savedJson
+        ? JSON.parse(savedJson)
+        : {};
+
+    saved[id] = updated;
+
+    await AsyncStorage.setItem(ANALYSES_KEY, JSON.stringify(saved));
+    setAnalysis(updated);
+    };
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -237,21 +327,144 @@ export default function ConversationDetailScreen() {
             )}
 
             <View style={styles.sectionHeader}>
-              <Text style={styles.sectionTitle}>Coming next</Text>
-            </View>
+                <Text style={styles.sectionTitle}>AI Analysis</Text>
+                {analysis && (
+                    <Text style={styles.language}>ON DEVICE</Text>
+                )}
+                </View>
 
-            <View style={styles.card}>
-              <Text style={styles.placeholderTitle}>Summary</Text>
-              <Text style={styles.muted}>
-                Key points and a concise conversation summary will appear here.
-              </Text>
-              <View style={styles.separator} />
-              <Text style={styles.placeholderTitle}>Memories</Text>
-              <Text style={styles.muted}>
-                Useful personal details, ideas, preferences, and commitments
-                extracted from this conversation will appear here.
-              </Text>
-            </View>
+                <View style={styles.card}>
+                {!transcript ? (
+                    <Text style={styles.muted}>
+                    A transcript is required before this conversation can be analyzed.
+                    </Text>
+                ) : (
+                    <>
+                    <Text style={styles.placeholderTitle}>
+                        {analysis ? "Analysis available" : "Understand this conversation"}
+                    </Text>
+
+                    <Text style={styles.muted}>
+                        Generate a summary, key points and potential personal memories
+                        using the on-device language model.
+                    </Text>
+
+                    <Pressable
+                        accessibilityRole="button"
+                        disabled={isAnalyzing}
+                        onPress={runAnalysis}
+                        style={({ pressed }) => [
+                        styles.playButton,
+                        (pressed || isAnalyzing) && styles.pressed,
+                        ]}
+                    >
+                        {isAnalyzing ? (
+                        <ActivityIndicator color="#FFFFFF" />
+                        ) : (
+                        <Text style={styles.playButtonText}>
+                            {analysis ? "↻  Regenerate analysis" : "✦  Analyze conversation"}
+                        </Text>
+                        )}
+                    </Pressable>
+
+                    {isAnalyzing && (
+                        <Text style={styles.muted}>{analysisProgress}</Text>
+                    )}
+                    </>
+                )}
+                </View>
+
+                {analysis && (
+                <>
+                    <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>Summary</Text>
+                    </View>
+
+                    <View style={styles.card}>
+                    <Text style={styles.transcript}>{analysis.summary}</Text>
+
+                    {analysis.keyPoints.length > 0 && (
+                        <>
+                        <View style={styles.separator} />
+                        <Text style={styles.placeholderTitle}>Key points</Text>
+
+                        {analysis.keyPoints.map((point, index) => (
+                            <Text key={index} style={styles.keyPoint}>
+                            •  {point}
+                            </Text>
+                        ))}
+                        </>
+                    )}
+                    </View>
+
+                    <View style={styles.sectionHeader}>
+                    <Text style={styles.sectionTitle}>
+                        Potential memories ({analysis.candidates.length})
+                    </Text>
+                    </View>
+
+                    {analysis.candidates.length === 0 ? (
+                    <View style={styles.empty}>
+                        <Text style={styles.muted}>
+                        No sufficiently supported memory candidates were found.
+                        </Text>
+                    </View>
+                    ) : (
+                    analysis.candidates.map((candidate) => (
+                        <View key={candidate.id} style={styles.card}>
+                        <View style={styles.memoryHeader}>
+                            <Text style={styles.memoryCategory}>
+                            {candidate.category.replace("_", " ").toUpperCase()}
+                            </Text>
+
+                            <Text style={styles.memoryStatus}>
+                            {candidate.status.toUpperCase()}
+                            </Text>
+                        </View>
+
+                        <Text style={styles.memoryContent}>
+                            {candidate.content}
+                        </Text>
+
+                        <Text style={styles.evidence}>
+                            Evidence: "{candidate.evidence.quote}"
+                        </Text>
+
+                        <Text style={styles.transcriptMeta}>
+                            {formatDuration(candidate.evidence.startMs)} -{" "}
+                            {formatDuration(candidate.evidence.endMs)}
+                            {" · "}
+                            Confidence: {Math.round(candidate.confidence * 100)}%
+                        </Text>
+
+                        {candidate.status === "pending" && (
+                            <View style={styles.candidateActions}>
+                            <Pressable
+                                accessibilityRole="button"
+                                onPress={() =>
+                                void updateCandidateStatus(candidate.id, "approved")
+                                }
+                                style={styles.approveButton}
+                            >
+                                <Text style={styles.approveButtonText}>Approve</Text>
+                            </Pressable>
+
+                            <Pressable
+                                accessibilityRole="button"
+                                onPress={() =>
+                                void updateCandidateStatus(candidate.id, "rejected")
+                                }
+                                style={styles.rejectButton}
+                            >
+                                <Text style={styles.rejectButtonText}>Reject</Text>
+                            </Pressable>
+                            </View>
+                        )}
+                        </View>
+                    ))
+                    )}
+                </>
+                )}
           </>
         )}
       </ScrollView>
@@ -261,6 +474,80 @@ export default function ConversationDetailScreen() {
 
 function createStyles(colors: typeof light) {
   return StyleSheet.create({
+    keyPoint: {
+    color: colors.ink,
+    fontSize: 13,
+    lineHeight: 21,
+    marginTop: 10,
+    },
+
+    memoryHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    },
+
+    memoryCategory: {
+    color: colors.accent,
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1,
+    },
+
+    memoryStatus: {
+    color: colors.muted,
+    fontSize: 10,
+    fontWeight: "700",
+    },
+
+    memoryContent: {
+    color: colors.ink,
+    fontSize: 14,
+    lineHeight: 22,
+    marginTop: 14,
+    },
+
+    evidence: {
+    color: colors.muted,
+    fontSize: 12,
+    lineHeight: 19,
+    fontStyle: "italic",
+    marginTop: 12,
+    },
+
+    candidateActions: {
+    flexDirection: "row",
+    gap: 10,
+    marginTop: 16,
+    },
+
+    approveButton: {
+    flex: 1,
+    backgroundColor: colors.accent,
+    padding: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    },
+
+    approveButtonText: {
+    color: "#FFFFFF",
+    fontSize: 12,
+    fontWeight: "700",
+    },
+
+    rejectButton: {
+    flex: 1,
+    backgroundColor: colors.accentSoft,
+    padding: 12,
+    borderRadius: 10,
+    alignItems: "center",
+    },
+
+    rejectButtonText: {
+    color: colors.ink,
+    fontSize: 12,
+    fontWeight: "700",
+    },
     screen: {
       flex: 1,
       backgroundColor: colors.background,
