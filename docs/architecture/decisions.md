@@ -1,47 +1,41 @@
 # Architecture decisions
 
-This document records current choices and their reasoning. Revisit a decision when implementation evidence changes the trade-offs.
+Revisit decisions when implementation evidence changes the trade-offs.
 
-## ADR-001: Expo + React Native + TypeScript for mobile
+## ADR-001: Expo + React Native + TypeScript
 
-**Status:** Accepted for initial client.
+**Status:** Accepted.
 
-**Context:** The first test target is iOS, while Android must remain supported. The project should use one mobile codebase and allow rapid iteration.
+Use Expo, React Native, TypeScript, and Expo Router for a shared iOS/Android app. Expo Go remains useful for UI iteration, but native inference requires a custom development build.
 
-**Decision:** Use Expo, React Native, TypeScript, and Expo Router. Use Expo Go for the initial foreground capture prototype.
+## ADR-002: Offline-first on-device architecture
 
-**Consequences:** Shared UI and domain code across iOS and Android. Some native capabilities may require an Expo development build; do not design the product around Expo Go limitations.
+**Status:** Accepted.
 
-## ADR-002: NestJS modular monolith for the planned API
+Recall's core capture, transcription, analysis, storage, and retrieval should run locally. Do not introduce a server API, remote database, object storage, or queue for the first personal-use release.
 
-**Status:** Proposed; implementation not started.
+**Consequences:** More work is required to optimize native inference and local storage, but user data stays on device and core usage has no API cost or internet dependency.
 
-**Context:** TypeScript is already used on the client and is a productive fit for API and worker code.
+## ADR-003: whisper.cpp through whisper.rn for speech
 
-**Decision:** Prefer NestJS modules and separate worker processes over microservices initially.
+**Status:** Accepted for initial implementation; device validation pending.
 
-**Consequences:** Shared types and validation can be reused. Module boundaries must remain clear to avoid a tightly coupled monolith.
+Use multilingual Whisper Tiny as the first candidate. Do not use English-only variants. Keep translation disabled and preserve original language. Benchmark Urdu, English, and code-switching quality on iPhone 13 and Android devices before deciding whether a larger or specialized model is justified.
 
-## ADR-003: PostgreSQL as system of record
+## ADR-004: Local persistence
 
-**Status:** Proposed.
+**Status:** Accepted direction; SQLite schema to be introduced with structured memory.
 
-**Decision:** Use PostgreSQL for user data, sources, transcripts, structured memories, tasks, and processing state. Evaluate pgvector for semantic search.
+Keep audio files in app-private storage. Use SQLite for structured records and FTS for initial keyword search. Do not add PostgreSQL or pgvector to the personal-use app without a demonstrated requirement.
 
-**Consequences:** Relational constraints and provenance remain explicit. Embeddings must be versioned and rebuildable.
+## ADR-005: Sequential model loading and bounded audio chunks
 
-## ADR-004: Async, retryable processing
+**Status:** Accepted.
 
-**Status:** Accepted as a design principle.
+Transcribe sequentially in bounded overlapping chunks and release the Whisper context before loading a local language model. The currently pinned stable audio decoder decodes the full recording into an AudioBuffer first, so this does not yet bound decoded-audio memory. Measure peak memory on target devices and adopt a compatible stable streaming decoder when available.
 
-**Decision:** Transcription, analysis, and indexing run as independently retryable stages, coordinated by a queue.
+## ADR-006: Optional cloud capabilities only
 
-**Consequences:** The client can show processing state and recover from partial failures. Each stage needs idempotency and persisted results.
+**Status:** Deferred.
 
-## ADR-005: Cloud-first AI, hybrid-ready boundaries
-
-**Status:** Accepted for initial direction; privacy details must be resolved before production.
-
-**Decision:** Begin with cloud transcription and analysis behind provider interfaces. Keep local processing possible later.
-
-**Consequences:** Faster initial capability, but uploaded personal data introduces privacy, security, cost, and provider-retention considerations. These must be documented and user controlled.
+Future sync, hosted APIs, or cloud inference may be offered as opt-in capabilities. They must not be required for the core workflow or silently upload recordings.
