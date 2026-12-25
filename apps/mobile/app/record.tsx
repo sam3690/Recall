@@ -462,12 +462,13 @@ export default function RecordScreen() {
 
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="Transcribe recording offline"
-                    disabled={!!transcribingId}
-                    onPress={() => void runTranscription(item)}
+                    accessibilityLabel="Delete recording"
+                    disabled={transcribingId === item.id}
+                    onPress={() => deleteRecording(item)}
+                    hitSlop={10}
                     style={[
-                      styles.transcribeButton,
-                      !!transcribingId && styles.disabledButton,
+                      styles.deleteButton,
+                      transcribingId === item.id && styles.disabledButton,
                     ]}
                   >
                     <Text style={styles.transcribeText}>
