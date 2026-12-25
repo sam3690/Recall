@@ -1,3 +1,4 @@
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -22,6 +23,7 @@ import {
 } from "expo-audio";
 import { deleteAsync } from "expo-file-system/legacy";
 import { SafeAreaView } from "react-native-safe-area-context";
+import type { LocalTranscript } from "../src/services/local-transcription";
 
 type SavedRecording = {
   id: string;
@@ -32,6 +34,7 @@ type SavedRecording = {
 };
 
 const STORAGE_KEY = "@recall/local-recordings";
+const TRANSCRIPTS_STORAGE_KEY = "@recall/local-transcripts";
 const lightColors = {
   background: "#F7F8F5", surface: "#FFFFFF", ink: "#17211D",
   muted: "#66736B", accent: "#245B48", accentSoft: "#E7F0EA",
@@ -75,14 +78,22 @@ export default function RecordScreen() {
   const [isSaving, setIsSaving] = useState(false);
   const [selectedUri, setSelectedUri] = useState<string | null>(null);
   const [pendingPlayback, setPendingPlayback] = useState(false);
+  const [transcripts, setTranscripts] = useState<Record<string, LocalTranscript>>({});
+  const [transcribingId, setTranscribingId] = useState<string | null>(null);
+  const [transcriptionProgress, setTranscriptionProgress] = useState(0);
+  const [transcriptionStage, setTranscriptionStage] = useState<string | null>(null);
 
   const isRecording = recorderState.isRecording;
   const hasActiveRecording = isRecording || isPaused;
 
   const loadRecordings = useCallback(async () => {
     try {
-      const stored = await AsyncStorage.getItem(STORAGE_KEY);
+      const [stored, savedTranscripts] = await Promise.all([
+        AsyncStorage.getItem(STORAGE_KEY),
+        AsyncStorage.getItem(TRANSCRIPTS_STORAGE_KEY),
+      ]);
       setRecordings(stored ? JSON.parse(stored) as SavedRecording[] : []);
+      setTranscripts(savedTranscripts ? JSON.parse(savedTranscripts) as Record<string, LocalTranscript> : {});
     } catch {
       Alert.alert("Couldn't load recordings", "Your saved recording list could not be read.");
     } finally {
@@ -195,6 +206,62 @@ export default function RecordScreen() {
     }
   };
 
+
+  const runTranscription = async (item: SavedRecording) => {
+    if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
+      Alert.alert(
+        "Development build required",
+        "Offline transcription requires a custom development build. Your recording is safe. You can still record and play audio in Expo Go.",
+      );
+      return;
+    }
+
+    if (transcribingId) return;
+
+    setTranscribingId(item.id);
+    setTranscriptionProgress(0);
+    setTranscriptionStage("Preparing");
+    
+    try {
+      const { transcribeLocalRecording } = await import(
+        "../src/services/local-transcription"
+      );
+
+      const transcript = await transcribeLocalRecording(item.uri, {
+        onProgress: ({ stage, progress }) => {
+          setTranscriptionStage(
+            stage === "downloading-model" ? "Downloading Whisper model" :
+            stage === "decoding" ? "Preparing audio" : "Transcribing offline",
+          );
+          setTranscriptionProgress(progress);
+        },
+      });
+      const nextTranscripts = { ...transcripts, [item.id]: transcript };
+      await AsyncStorage.setItem(TRANSCRIPTS_STORAGE_KEY, JSON.stringify(nextTranscripts));
+      setTranscripts(nextTranscripts);
+      Alert.alert("Transcription complete", "The transcript is available below this recording.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+
+      if (
+        /Failed to install react-native-audio-api|native module could not be found/i.test(
+          message,
+        )
+      ) {
+        Alert.alert(
+          "Development build required",
+          "Offline transcription requires native modules that aren't available in Expo Go. Your recording is safe. Install a custom development build to use Whisper.",
+        );
+      } else {
+        Alert.alert("Transcription failed", message);
+      }
+    } finally {
+      setTranscribingId(null);
+      setTranscriptionStage(null);
+      setTranscriptionProgress(0);
+    }
+  };
+
   const togglePlayback = (item: SavedRecording) => {
     if (selectedUri === item.uri && playerStatus.playing) {
       player.pause();
@@ -238,6 +305,10 @@ export default function RecordScreen() {
               }
               await deleteAsync(item.uri, { idempotent: true });
               await persistRecordings(recordings.filter((recording) => recording.id !== item.id));
+              const nextTranscripts = { ...transcripts };
+              delete nextTranscripts[item.id];
+              await AsyncStorage.setItem(TRANSCRIPTS_STORAGE_KEY, JSON.stringify(nextTranscripts));
+              setTranscripts(nextTranscripts);
             } catch {
               Alert.alert("Couldn't delete recording", "Please try again.");
             }
@@ -352,44 +423,94 @@ export default function RecordScreen() {
           <View style={styles.recordingList}>
             {recordings.map((item) => (
               <View key={item.id} style={styles.recordingItem}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={playerStatus.playing && selectedUri === item.uri ? "Pause playback" : "Play recording"}
-                  onPress={() => togglePlayback(item)}
-                  style={styles.playButton}
-                >
-                  <Text style={styles.playIcon}>
-                    {selectedUri === item.uri && playerStatus.playing ? "Ⅱ" : "▶"}
-                  </Text>
-                </Pressable>
-                <Link
-                  href={{
-                    pathname: "/conversation/[id]",
-                    params: { id: item.id },
-                  }}
-                  asChild
-                >
+                <View style={styles.recordingRow}>
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`View ${item.title}`}
-                    style={styles.recordingInfo}
+                    accessibilityLabel={
+                      playerStatus.playing && selectedUri === item.uri
+                        ? "Pause playback"
+                        : "Play recording"
+                    }
+                    onPress={() => togglePlayback(item)}
+                    style={styles.playButton}
                   >
-                    <Text style={styles.recordingTitle}>{item.title}</Text>
-                    <Text style={styles.recordingMeta}>
-                      {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
+                    <Text style={styles.playIcon}>
+                      {selectedUri === item.uri && playerStatus.playing ? "Ⅱ" : "▶"}
                     </Text>
-                    <Text style={styles.detailHint}>View conversation ›</Text>
                   </Pressable>
-                </Link>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="Delete recording"
-                  onPress={() => deleteRecording(item)}
-                  hitSlop={10}
-                  style={styles.deleteButton}
-                >
-                  <Text style={styles.deleteText}>×</Text>
-                </Pressable>
+
+                  <Link
+                    href={{
+                      pathname: "/conversation/[id]",
+                      params: { id: item.id },
+                    }}
+                    asChild
+                  >
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`View ${item.title}`}
+                      style={styles.recordingInfo}
+                    >
+                      <Text style={styles.recordingTitle}>{item.title}</Text>
+                      <Text style={styles.recordingMeta}>
+                        {new Date(item.createdAt).toLocaleString()} ·{" "}
+                        {formatDuration(item.durationMillis)}
+                      </Text>
+                      <Text style={styles.detailHint}>View conversation ›</Text>
+                    </Pressable>
+                  </Link>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete recording"
+                    disabled={transcribingId === item.id}
+                    onPress={() => deleteRecording(item)}
+                    hitSlop={10}
+                    style={[
+                      styles.deleteButton,
+                      transcribingId === item.id && styles.disabledButton,
+                    ]}
+                  >
+                    <Text style={styles.transcribeText}>
+                      {transcribingId === item.id
+                        ? "…"
+                        : transcripts[item.id]
+                          ? "✓"
+                          : "TXT"}
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Delete recording"
+                    onPress={() => deleteRecording(item)}
+                    hitSlop={10}
+                    style={styles.deleteButton}
+                  >
+                    <Text style={styles.deleteText}>×</Text>
+                  </Pressable>
+                </View>
+
+                {transcribingId === item.id && (
+                  <Text style={styles.transcriptionProgress}>
+                    {transcriptionStage ?? "Preparing"} ·{" "}
+                    {Math.round(transcriptionProgress * 100)}%
+                  </Text>
+                )}
+
+                {transcripts[item.id] && (
+                  <View style={styles.transcriptCard}>
+                    <Text style={styles.transcriptHeading}>
+                      Transcript · {transcripts[item.id].language}
+                    </Text>
+                    <Text style={styles.transcriptText}>
+                      {transcripts[item.id].text}
+                    </Text>
+                    <Text style={styles.transcriptMeta}>
+                      {transcripts[item.id].segments.length} timestamped segments · Whisper Tiny
+                    </Text>
+                  </View>
+                )}
               </View>
             ))}
           </View>
@@ -476,8 +597,9 @@ function createStyles(colors: typeof lightColors) {  return StyleSheet.create({
   recordingList: { gap: 9 },
   recordingItem: {
     backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border,
-    borderRadius: 16, padding: 13, flexDirection: "row", alignItems: "center",
+    borderRadius: 16, padding: 13,
   },
+  recordingRow: { flexDirection: "row", alignItems: "center" },
   playButton: {
     width: 38, height: 38, borderRadius: 13, backgroundColor: colors.accentSoft,
     alignItems: "center", justifyContent: "center",
@@ -488,6 +610,14 @@ function createStyles(colors: typeof lightColors) {  return StyleSheet.create({
   recordingMeta: { color: colors.muted, fontSize: 10, marginTop: 4 },
   deleteButton: { width: 28, height: 32, alignItems: "center", justifyContent: "center", marginLeft: 5 },
   deleteText: { color: colors.danger, fontSize: 23, fontWeight: "300" },
+  transcribeButton: { minWidth: 36, height: 32, borderRadius: 10, backgroundColor: colors.accentSoft, alignItems: "center", justifyContent: "center", marginLeft: 5, paddingHorizontal: 7 },
+  transcribeText: { color: colors.accent, fontSize: 10, fontWeight: "800" },
+  disabledButton: { opacity: 0.45 },
+  transcriptionProgress: { color: colors.muted, fontSize: 10, marginTop: 8 },
+  transcriptCard: { marginTop: 10, padding: 12, borderRadius: 12, backgroundColor: colors.accentSoft },
+  transcriptHeading: { color: colors.accent, fontSize: 11, fontWeight: "800", marginBottom: 7 },
+  transcriptText: { color: colors.ink, fontSize: 12, lineHeight: 18 },
+  transcriptMeta: { color: colors.muted, fontSize: 10, marginTop: 8 },
   pressed: { opacity: 0.78 },
   });
 }
