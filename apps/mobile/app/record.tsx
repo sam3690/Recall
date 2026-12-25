@@ -1,3 +1,4 @@
+import Constants, { ExecutionEnvironment } from "expo-constants";
 import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
@@ -22,7 +23,7 @@ import {
 } from "expo-audio";
 import { deleteAsync } from "expo-file-system/legacy";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { transcribeLocalRecording, type LocalTranscript } from "../src/services/local-transcription";
+import type { LocalTranscript } from "../src/services/local-transcription";
 
 type SavedRecording = {
   id: string;
@@ -207,11 +208,25 @@ export default function RecordScreen() {
 
 
   const runTranscription = async (item: SavedRecording) => {
+    if (Constants.executionEnvironment === ExecutionEnvironment.StoreClient) {
+      Alert.alert(
+        "Development build required",
+        "Offline transcription requires a custom development build. Your recording is safe. You can still record and play audio in Expo Go.",
+      );
+      return;
+    }
+
     if (transcribingId) return;
+
     setTranscribingId(item.id);
     setTranscriptionProgress(0);
     setTranscriptionStage("Preparing");
+    
     try {
+      const { transcribeLocalRecording } = await import(
+        "../src/services/local-transcription"
+      );
+
       const transcript = await transcribeLocalRecording(item.uri, {
         onProgress: ({ stage, progress }) => {
           setTranscriptionStage(
@@ -226,7 +241,20 @@ export default function RecordScreen() {
       setTranscripts(nextTranscripts);
       Alert.alert("Transcription complete", "The transcript is available below this recording.");
     } catch (error) {
-      Alert.alert("Transcription failed", error instanceof Error ? error.message : "Please try again.");
+      const message = error instanceof Error ? error.message : String(error);
+
+      if (
+        /Failed to install react-native-audio-api|native module could not be found/i.test(
+          message,
+        )
+      ) {
+        Alert.alert(
+          "Development build required",
+          "Offline transcription requires native modules that aren't available in Expo Go. Your recording is safe. Install a custom development build to use Whisper.",
+        );
+      } else {
+        Alert.alert("Transcription failed", message);
+      }
     } finally {
       setTranscribingId(null);
       setTranscriptionStage(null);
