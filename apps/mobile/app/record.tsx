@@ -362,12 +362,25 @@ export default function RecordScreen() {
                     {selectedUri === item.uri && playerStatus.playing ? "Ⅱ" : "▶"}
                   </Text>
                 </Pressable>
-                <View style={styles.recordingInfo}>
-                  <Text style={styles.recordingTitle}>{item.title}</Text>
-                  <Text style={styles.recordingMeta}>
-                    {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
-                  </Text>
-                </View>
+                <Link
+                  href={{
+                    pathname: "/conversation/[id]",
+                    params: { id: item.id },
+                  }}
+                  asChild
+                >
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`View ${item.title}`}
+                    style={styles.recordingInfo}
+                  >
+                    <Text style={styles.recordingTitle}>{item.title}</Text>
+                    <Text style={styles.recordingMeta}>
+                      {new Date(item.createdAt).toLocaleString()} · {formatDuration(item.durationMillis)}
+                    </Text>
+                    <Text style={styles.detailHint}>View conversation ›</Text>
+                  </Pressable>
+                </Link>
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="Delete recording"
@@ -386,7 +399,13 @@ export default function RecordScreen() {
   );
 }
 
-function createStyles(colors: typeof lightColors) {\n  return StyleSheet.create({
+function createStyles(colors: typeof lightColors) {  return StyleSheet.create({
+  detailHint: {
+    color: colors.accent,
+    fontSize: 10,
+    fontWeight: "700",
+    marginTop: 5,
+  },
   screen: { flex: 1, backgroundColor: colors.background },
   header: {
     paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12,
